@@ -7,6 +7,36 @@ linters:
     - revive
     - unconvert
     - usestdlibvars
+    - depguard
+  settings:
+    depguard:
+      rules:
+        # The engine and the checks it runs stay free of the MCP SDK and what
+        # it pulls in; internal/mcpadapt converts at the edge. make
+        # deps-check enforces it on the whole dependency graph.
+        engine:
+          files:
+            - "**/engine/*.go"
+            - "**/internal/core/*.go"
+            - "**/internal/model/*.go"
+            - "**/internal/pin/*.go"
+            - "**/internal/scan/*.go"
+            - "**/internal/redact/*.go"
+            - "**/internal/inject/*.go"
+            - "**/internal/policy/*.go"
+            - "**/internal/approval/*.go"
+            - "**/internal/config/*.go"
+            - "**/internal/glob/*.go"
+            - "!$test"
+          deny:
+            - pkg: github.com/modelcontextprotocol
+              desc: the engine doesn't depend on the MCP SDK; convert in internal/mcpadapt
+            - pkg: golang.org/x/oauth2
+              desc: not in the engine's dependencies
+            - pkg: github.com/segmentio
+              desc: not in the engine's dependencies
+            - pkg: github.com/google/jsonschema-go
+              desc: not in the engine's dependencies
   exclusions:
     presets:
       - std-error-handling  # allow unchecked fmt.Fprint*/Close in output code

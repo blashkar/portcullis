@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
-
 	"github.com/blashkar/portcullis/internal/approval"
 	"github.com/blashkar/portcullis/internal/policy"
 )
@@ -19,6 +17,23 @@ import (
 // CodePolicyBlocked is the JSON-RPC error code for a tool call the policy
 // stopped. The error's data says which rule and why.
 const CodePolicyBlocked = -32030
+
+// JSON-RPC's own error codes.
+const (
+	CodeInvalidRequest = -32600
+	CodeInvalidParams  = -32602
+	CodeInternalError  = -32603
+)
+
+// Error is a JSON-RPC error for the client. A host converts it to its MCP
+// library's error type.
+type Error struct {
+	Code    int64
+	Message string
+	Data    json.RawMessage
+}
+
+func (e *Error) Error() string { return e.Message }
 
 // Approver asks a person whether a tool call may go ahead. *approval.Broker
 // implements it.
@@ -92,7 +107,7 @@ func approvalError(tool string, d policy.Decision, o approval.Outcome, timeout t
 		msg = fmt.Sprintf("portcullis: %s needs a person's approval (%s): %s", tool, rule, ApprovalReason(o))
 	}
 	data, _ := json.Marshal(map[string]string{"decision": d.Outcome(), "rule": d.Rule, "reason": d.Reason, "approval": o.String()})
-	return &jsonrpc.Error{Code: CodePolicyBlocked, Message: msg, Data: data}
+	return &Error{Code: CodePolicyBlocked, Message: msg, Data: data}
 }
 
 // decodeArgs decodes a tool call's arguments for the policy to check, and
@@ -132,7 +147,7 @@ func encodeArgs(args map[string]any) (json.RawMessage, error) {
 
 // invalidParams is the error for arguments that can't be decoded.
 func invalidParams(err error) error {
-	return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
+	return &Error{Code: CodeInvalidParams, Message: err.Error()}
 }
 
 // DecodeArgs is decodeArgs, for the gateway's tests and fuzzing.
@@ -193,7 +208,7 @@ func blockedError(tool string, d policy.Decision) error {
 		}
 	}
 	data, _ := json.Marshal(map[string]string{"decision": d.Outcome(), "rule": d.Rule, "reason": d.Reason})
-	return &jsonrpc.Error{Code: CodePolicyBlocked, Message: msg, Data: data}
+	return &Error{Code: CodePolicyBlocked, Message: msg, Data: data}
 }
 
 func (c *Core) noteDecision(ctx context.Context, tool string, d policy.Decision) {

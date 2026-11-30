@@ -173,11 +173,10 @@ func (g *Gateway) promptHandler(upstream, name, original string) mcp.PromptHandl
 		}
 		defer g.expectProgress(upstream, req.Params.GetProgressToken())()
 		res, err := s.GetPrompt(ctx, &mcp.GetPromptParams{Meta: req.Params.Meta, Name: original, Arguments: req.Params.Arguments})
-		g.core.RedactPrompt(ctx, res)
 		if err != nil {
-			return nil, g.core.CheckError(ctx, name, err)
+			return nil, g.checkError(ctx, name, err)
 		}
-		if berr := g.core.CheckPrompt(ctx, name, res); berr != nil {
+		if berr := g.screenPrompt(ctx, name, res); berr != nil {
 			return nil, berr
 		}
 		return res, nil

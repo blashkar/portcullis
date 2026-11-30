@@ -1,6 +1,6 @@
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test fuzz lint vuln fmt clean apidiff
+.PHONY: build test fuzz lint vuln fmt clean apidiff deps-check
 
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/portcullis ./cmd/portcullis
@@ -21,9 +21,19 @@ fuzz:
 	go test -run '^$$' -fuzz FuzzHeuristics -fuzztime $(FUZZTIME) ./internal/inject
 	go test -run '^$$' -fuzz FuzzPrefixWriter -fuzztime $(FUZZTIME) ./cmd/portcullis
 	go test -run '^$$' -fuzz FuzzToolHash -fuzztime $(FUZZTIME) ./internal/mcpadapt
+	go test -run '^$$' -fuzz FuzzScreeningMatchesV030 -fuzztime $(FUZZTIME) ./internal/mcpadapt
 
 lint:
 	golangci-lint run
+
+# The engine package, and every package its checks use, must not depend on
+# the MCP SDK or what it pulls in: programs embedding the engine link all
+# of it. go list -deps sees indirect dependencies too.
+ENGINE_PKGS := ./engine ./internal/core ./internal/model ./internal/pin ./internal/scan ./internal/redact ./internal/inject ./internal/policy ./internal/approval ./internal/config ./internal/glob
+deps-check:
+	@bad=$$(go list -deps $(ENGINE_PKGS) | grep -E '^(github.com/modelcontextprotocol/|golang.org/x/oauth2|github.com/segmentio/|github.com/google/jsonschema-go)' | sort -u); \
+	if [ -n "$$bad" ]; then echo "the engine must not depend on:"; echo "$$bad"; exit 1; fi; \
+	echo "engine dependencies: no MCP SDK, oauth2, segmentio or jsonschema-go"
 
 # Known vulnerabilities in the code's dependencies, as far as it calls them.
 vuln:

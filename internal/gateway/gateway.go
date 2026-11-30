@@ -370,7 +370,7 @@ func (g *Gateway) toolHandler(upstream, tool string) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		forward, err := g.core.CheckCall(ctx, req.Params.Name, upstream, req.Params.Arguments)
 		if err != nil {
-			return nil, err
+			return nil, rpcError(err)
 		}
 		// The tool may have been held while the call waited for approval:
 		// what was approved was a call to the old definition.
@@ -389,8 +389,7 @@ func (g *Gateway) toolHandler(upstream, tool string) mcp.ToolHandler {
 			InputResponses: req.Params.InputResponses,
 			RequestState:   req.Params.RequestState,
 		})
-		g.core.RedactToolResult(ctx, res)
-		return g.core.CheckToolResult(ctx, req.Params.Name, res), g.core.CheckError(ctx, req.Params.Name, err)
+		return g.screenToolResult(ctx, req.Params.Name, res), g.checkError(ctx, req.Params.Name, err)
 	}
 }
 
@@ -414,11 +413,10 @@ func (g *Gateway) resourceHandler(upstream string) mcp.ResourceHandler {
 		}
 		defer g.expectProgress(upstream, req.Params.GetProgressToken())()
 		res, err := s.ReadResource(ctx, &mcp.ReadResourceParams{Meta: req.Params.Meta, URI: req.Params.URI})
-		g.core.RedactResource(ctx, res)
 		if err != nil {
-			return nil, g.core.CheckError(ctx, req.Params.URI, err)
+			return nil, g.checkError(ctx, req.Params.URI, err)
 		}
-		if berr := g.core.CheckResource(ctx, req.Params.URI, res); berr != nil {
+		if berr := g.screenResource(ctx, req.Params.URI, res); berr != nil {
 			return nil, berr
 		}
 		return res, nil

@@ -6,8 +6,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
-
 	"github.com/blashkar/portcullis/internal/approval"
 	"github.com/blashkar/portcullis/internal/core"
 )
@@ -127,11 +125,11 @@ func rpcError(err error) *Error {
 	if err == nil {
 		return nil
 	}
-	var we *jsonrpc.Error
-	if errors.As(err, &we) {
-		return &Error{Code: we.Code, Message: we.Message, Data: we.Data}
+	var ce *core.Error
+	if errors.As(err, &ce) {
+		return &Error{Code: ce.Code, Message: ce.Message, Data: ce.Data}
 	}
-	return &Error{Code: jsonrpc.CodeInternalError, Message: err.Error()}
+	return &Error{Code: core.CodeInternalError, Message: err.Error()}
 }
 
 // CodePolicyBlocked is the JSON-RPC error code for a call the policy
@@ -140,7 +138,7 @@ func rpcError(err error) *Error {
 const (
 	CodePolicyBlocked  = core.CodePolicyBlocked
 	CodeToolHeld       = core.CodeToolHeld
-	CodeInvalidRequest = jsonrpc.CodeInvalidRequest
+	CodeInvalidRequest = core.CodeInvalidRequest
 )
 
 // ApprovalOutcome is how a request for approval ended.
