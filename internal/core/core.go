@@ -68,7 +68,7 @@ func (c *Core) CheckArgs(ctx context.Context, tool, server string, args map[stri
 	if args == nil {
 		return nil, c.decide(ctx, tool, server, map[string]any{}, nil)
 	}
-	forward, err := encodeArgs(copyValue(args).(map[string]any))
+	forward, err := encodeArgs(CopyValue(args).(map[string]any))
 	if err != nil {
 		return nil, invalidParams(err)
 	}
@@ -95,19 +95,19 @@ func (c *Core) decide(ctx context.Context, tool, server string, args map[string]
 	return nil
 }
 
-// copyValue deep-copies a decoded JSON value.
-func copyValue(v any) any {
+// CopyValue deep-copies a decoded JSON value.
+func CopyValue(v any) any {
 	switch v := v.(type) {
 	case map[string]any:
 		out := make(map[string]any, len(v))
 		for k, x := range v {
-			out[k] = copyValue(x)
+			out[k] = CopyValue(x)
 		}
 		return out
 	case []any:
 		out := make([]any, len(v))
 		for i, x := range v {
-			out[i] = copyValue(x)
+			out[i] = CopyValue(x)
 		}
 		return out
 	default:

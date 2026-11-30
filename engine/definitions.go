@@ -1,0 +1,181 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"slices"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/blashkar/portcullis/internal/core"
+	"github.com/blashkar/portcullis/internal/pin"
+	"github.com/blashkar/portcullis/internal/scan"
+)
+
+// DefinitionResult is what checking one tool's definition decided.
+type DefinitionResult struct {
+	Name string
+	// Offered is true when the tool may be offered to the caller; a held
+	// tool must be left out of the list, and calls to it refused.
+	Offered  bool
+	Code     Code
+	Reason   string   // why it is held, for people
+	Findings []string // what the scanner found
+	// Definition is the definition as checked, as JSON, for the host's
+	// record. It comes from the server: don't show it to a model.
+	Definition string
+}
+
+// CheckDefinitions pins and scans the tools a server lists, each as
+// decoded JSON (an MCP Tool), and says which to offer. Call it on every
+// listing. Whether this is the server's first run, whose tools are pinned
+// when pins.new_tools is hold-after-first, is decided by the pin file the
+// first time CheckDefinitions sees the server; every later call is not a
+// first run. Results come in the order the tools were given.
+func (e *Engine) CheckDefinitions(_ context.Context, server string, tools []map[string]any) []DefinitionResult {
+	out := make([]DefinitionResult, len(tools))
+	offered := map[string]core.Offering{}
+	typed := map[string]*mcp.Tool{}
+	index := map[string]int{}
+	var names []string
+	for i, raw := range tools {
+		t, err := toTool(raw)
+		if err == nil && !validObjectSchema(t.InputSchema) {
+			err = errorString("its input schema isn't an object schema")
+		}
+		if err != nil {
+			name, _ := raw["name"].(string)
+			out[i] = DefinitionResult{Name: name, Code: CodeDefinitionInvalid, Reason: "the definition can't be read as a tool: " + err.Error()}
+			continue
+		}
+		def := pin.FromTool(t)
+		key := def.Key()
+		if _, dup := index[key]; dup {
+			out[i] = DefinitionResult{Name: t.Name, Code: CodeDefinitionInvalid, Reason: "the server listed this name twice"}
+			continue
+		}
+		names = append(names, t.Name)
+		index[key], typed[key] = i, t
+		out[i] = DefinitionResult{Name: t.Name, Definition: string(mustJSON(def))}
+		offered[key] = core.Offering{Def: def}
+	}
+	others := e.setNames(server, names)
+	for key, o := range offered {
+		t := typed[key]
+		o.Scan = func() []scan.Finding { return scan.Tool(t, others) }
+		offered[key] = o
+	}
+
+	firstRun, err := e.isFirstRun(server)
+	var checks map[string]core.DefinitionCheck
+	if err == nil {
+		checks, err = e.core.Check(server, firstRun, offered, nil)
+	}
+	if err != nil {
+		e.log.Error("checking definitions; holding them", "server", server, "err", err)
+		for _, i := range index {
+			out[i].Code, out[i].Reason = CodeDefinitionNewHeld, "the pin file couldn't be read: "+err.Error()
+		}
+		return out
+	}
+	for key, i := range index {
+		c := checks[key]
+		r := &out[i]
+		r.Offered = c.Held == ""
+		r.Reason = c.Held
+		for _, f := range c.Findings {
+			r.Findings = append(r.Findings, f.String())
+		}
+		r.Code = definitionCode(c, e.pins != nil)
+	}
+	return out
+}
+
+func definitionCode(c core.DefinitionCheck, pinning bool) Code {
+	switch {
+	case c.Status == pin.Changed:
+		return CodeRugPullHold
+	case c.Status == pin.New:
+		return CodeDefinitionNewHeld
+	case c.Held != "":
+		return CodePoisonedHold
+	case len(c.Findings) > 0:
+		return CodeFlagged
+	case c.Status == pin.Pinned:
+		return CodeDefinitionPinned
+	case !pinning:
+		return CodeDefinitionUnchecked
+	}
+	return CodeDefinitionApproved
+}
+
+// isFirstRun says whether this listing is the server's first run: only
+// the first listing the Engine sees, and only if the pin file has nothing
+// from the server.
+func (e *Engine) isFirstRun(server string) (bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.firstRun[server] {
+		return false, nil // decided at an earlier listing
+	}
+	first := false
+	if e.pins != nil && e.pins.seen != nil {
+		seen, err := e.pins.seen(server)
+		if err != nil {
+			return false, err
+		}
+		first = !seen
+	}
+	e.firstRun[server] = true
+	return first, nil
+}
+
+// setNames records a server's tool names and returns the other servers',
+// for the scanner's check for tools that name other tools.
+func (e *Engine) setNames(server string, names []string) []string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.names[server] = names
+	var others []string
+	for s, ns := range e.names {
+		if s != server {
+			others = append(others, ns...)
+		}
+	}
+	slices.Sort(others)
+	return others
+}
+
+// toTool decodes a tool definition as the SDK's type, through its JSON.
+func toTool(raw map[string]any) (*mcp.Tool, error) {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return nil, err
+	}
+	var t mcp.Tool
+	if err := json.Unmarshal(b, &t); err != nil {
+		return nil, err
+	}
+	if t.Name == "" {
+		return nil, errNoName
+	}
+	return &t, nil
+}
+
+// validObjectSchema reports whether s is a JSON Schema for an object, which
+// MCP requires of every tool's input.
+func validObjectSchema(s any) bool {
+	m, ok := s.(map[string]any)
+	return ok && m["type"] == "object"
+}
+
+func mustJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+var errNoName = errorString("the tool has no name")
+
+type errorString string
+
+func (e errorString) Error() string { return string(e) }

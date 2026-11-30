@@ -56,12 +56,9 @@ const DefaultMaxPayload = 64 << 10
 type Config struct {
 	Servers map[string]Server `yaml:"servers"`
 	Audit   Audit             `yaml:"audit"`
-	// Policy decides which tool calls may go ahead; see package policy.
-	Policy policy.Spec `yaml:"policy"`
-	Pins   Pins        `yaml:"pins"`
-	Scan   Scan        `yaml:"scan"`
-	Redact Redact      `yaml:"redact"`
-	Inject Inject      `yaml:"inject"`
+	// Engine is the checks: the policy, pinning, scanning, redaction and
+	// the injection checks. The engine package reads only these sections.
+	Engine `yaml:",inline"`
 	// Dashboard is the local web page where calls are approved.
 	Dashboard Dashboard `yaml:"dashboard"`
 	// Metrics serves Prometheus metrics.
@@ -70,6 +67,16 @@ type Config struct {
 	// Dir is the directory of the config file. Relative paths in the config
 	// are resolved against it, so a client can start portcullis from anywhere.
 	Dir string `yaml:"-"`
+}
+
+// Engine is the sections of the config that configure the checks.
+type Engine struct {
+	// Policy decides which tool calls may go ahead; see package policy.
+	Policy policy.Spec `yaml:"policy"`
+	Pins   Pins        `yaml:"pins"`
+	Scan   Scan        `yaml:"scan"`
+	Redact Redact      `yaml:"redact"`
+	Inject Inject      `yaml:"inject"`
 }
 
 // Server is one upstream MCP server, started as a child process.
@@ -301,37 +308,8 @@ func (c *Config) validate() error {
 	if _, err := parseRetention(c.Audit.Retention); err != nil {
 		errs = append(errs, err)
 	}
-	if _, err := c.CompilePolicy(); err != nil {
+	if err := c.Validate(); err != nil {
 		errs = append(errs, err)
-	}
-	switch c.Pins.NewTools {
-	case "", "hold-after-first", "pin", "hold":
-	default:
-		errs = append(errs, fmt.Errorf("pins.new_tools must be hold-after-first, pin or hold, not %q", c.Pins.NewTools))
-	}
-	switch c.Scan.Tools {
-	case "", "hide", "log", "off":
-	default:
-		errs = append(errs, fmt.Errorf("scan.tools must be hide, log or off, not %q", c.Scan.Tools))
-	}
-	if _, err := glob.Compile(c.Scan.Ignore); err != nil {
-		errs = append(errs, fmt.Errorf("scan.ignore: %w", err))
-	}
-	if _, err := c.Redactor(); err != nil {
-		errs = append(errs, err)
-	}
-	switch c.Inject.Action {
-	case "", "warn", "block", "log", "off":
-	default:
-		errs = append(errs, fmt.Errorf("inject.action must be warn, block, log or off, not %q", c.Inject.Action))
-	}
-	switch c.Inject.Guard.Check {
-	case "", "all", "suspicious":
-	default:
-		errs = append(errs, fmt.Errorf("inject.guard.check must be all or suspicious, not %q", c.Inject.Guard.Check))
-	}
-	if c.Inject.Guard.Timeout < 0 {
-		errs = append(errs, errors.New("inject.guard.timeout can't be negative"))
 	}
 	if err := checkLoopback(c.DashboardAddr(), "the dashboard can approve tool calls"); err != nil {
 		errs = append(errs, fmt.Errorf("dashboard.addr: %w", err))
@@ -341,6 +319,44 @@ func (c *Config) validate() error {
 	}
 	if c.Dashboard.ApprovalTimeout < 0 {
 		errs = append(errs, errors.New("dashboard.approval_timeout can't be negative"))
+	}
+	return errors.Join(errs...)
+}
+
+// Validate checks the engine's sections.
+func (e *Engine) Validate() error {
+	var errs []error
+	if _, err := e.CompilePolicy(); err != nil {
+		errs = append(errs, err)
+	}
+	switch e.Pins.NewTools {
+	case "", "hold-after-first", "pin", "hold":
+	default:
+		errs = append(errs, fmt.Errorf("pins.new_tools must be hold-after-first, pin or hold, not %q", e.Pins.NewTools))
+	}
+	switch e.Scan.Tools {
+	case "", "hide", "log", "off":
+	default:
+		errs = append(errs, fmt.Errorf("scan.tools must be hide, log or off, not %q", e.Scan.Tools))
+	}
+	if _, err := glob.Compile(e.Scan.Ignore); err != nil {
+		errs = append(errs, fmt.Errorf("scan.ignore: %w", err))
+	}
+	if _, err := e.Redactor(); err != nil {
+		errs = append(errs, err)
+	}
+	switch e.Inject.Action {
+	case "", "warn", "block", "log", "off":
+	default:
+		errs = append(errs, fmt.Errorf("inject.action must be warn, block, log or off, not %q", e.Inject.Action))
+	}
+	switch e.Inject.Guard.Check {
+	case "", "all", "suspicious":
+	default:
+		errs = append(errs, fmt.Errorf("inject.guard.check must be all or suspicious, not %q", e.Inject.Guard.Check))
+	}
+	if e.Inject.Guard.Timeout < 0 {
+		errs = append(errs, errors.New("inject.guard.timeout can't be negative"))
 	}
 	return errors.Join(errs...)
 }
@@ -394,8 +410,8 @@ func (c *Config) PinsPath() string {
 }
 
 // NewTools returns what happens to definitions seen for the first time.
-func (c *Config) NewTools() pin.NewMode {
-	switch c.Pins.NewTools {
+func (e *Engine) NewTools() pin.NewMode {
+	switch e.Pins.NewTools {
 	case "pin":
 		return pin.TrustNew
 	case "hold":
@@ -405,18 +421,18 @@ func (c *Config) NewTools() pin.NewMode {
 }
 
 // ScanIgnore returns the compiled scan.ignore patterns.
-func (c *Config) ScanIgnore() glob.Patterns {
-	p, _ := glob.Compile(c.Scan.Ignore) // checked by validate
+func (e *Engine) ScanIgnore() glob.Patterns {
+	p, _ := glob.Compile(e.Scan.Ignore) // checked by validate
 	return p
 }
 
 // Redactor returns the redactor, or nil if redaction is off.
-func (c *Config) Redactor() (*redact.Redactor, error) {
-	if c.Redact.Disabled {
+func (e *Engine) Redactor() (*redact.Redactor, error) {
+	if e.Redact.Disabled {
 		return nil, nil
 	}
 	var extra []redact.Rule
-	for i, p := range c.Redact.Patterns {
+	for i, p := range e.Redact.Patterns {
 		if p.Name == "" {
 			return nil, fmt.Errorf("redact.patterns[%d]: no name", i)
 		}
@@ -434,11 +450,11 @@ func (c *Config) Redactor() (*redact.Redactor, error) {
 
 // CompilePolicy compiles the policy section. It returns nil, which allows
 // every call, if the config has no policy.
-func (c *Config) CompilePolicy() (*policy.Policy, error) {
-	if c.Policy.Default == "" && !c.Policy.LogOnly && len(c.Policy.Rules) == 0 {
+func (e *Engine) CompilePolicy() (*policy.Policy, error) {
+	if e.Policy.Default == "" && !e.Policy.LogOnly && len(e.Policy.Rules) == 0 {
 		return nil, nil
 	}
-	return policy.Compile(c.Policy)
+	return policy.Compile(e.Policy)
 }
 
 // ServerNames returns the server names in sorted order.
