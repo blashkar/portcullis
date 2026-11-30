@@ -243,6 +243,11 @@ func TestScreenResult(t *testing.T) {
 				t.Errorf("checked fields were lost: %s", s)
 			}
 		}},
+		{"injection only in content _meta, blocked", block, `{"content":[{"type":"text","text":"hello","_meta":{"note":"` + jsonText(injected) + `"}}]}`, func(t *testing.T, out map[string]any, d Decision) {
+			if d.Allowed || d.Code != CodeInjectBlocked || strings.Contains(encode(out), "Ignore all") || out["isError"] != true {
+				t.Errorf("%s %+v", encode(out), d)
+			}
+		}},
 		{"sampling content checked", block, `{"content":[{"type":"tool_result","toolUseId":"1","content":[{"type":"text","text":"` + jsonText(injected) + `"}]}]}`, func(t *testing.T, out map[string]any, d Decision) {
 			if d.Allowed || d.Code != CodeInjectBlocked || strings.Contains(encode(out), "Ignore all") {
 				t.Errorf("%s %+v", encode(out), d)
