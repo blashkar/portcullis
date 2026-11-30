@@ -38,6 +38,14 @@ func (e *Engine) CheckDefinitions(_ context.Context, server string, tools []map[
 	typed := map[string]*mcp.Tool{}
 	index := map[string]int{}
 	var names []string
+	// A name listed more than once is held every time: a server could list
+	// a harmless definition and another under the same name.
+	listed := map[string]int{}
+	for _, raw := range tools {
+		if name, ok := raw["name"].(string); ok {
+			listed[name]++
+		}
+	}
 	for i, raw := range tools {
 		t, err := toTool(raw)
 		if err == nil && !validObjectSchema(t.InputSchema) {
@@ -50,8 +58,8 @@ func (e *Engine) CheckDefinitions(_ context.Context, server string, tools []map[
 		}
 		def := pin.FromTool(t)
 		key := def.Key()
-		if _, dup := index[key]; dup {
-			out[i] = DefinitionResult{Name: t.Name, Code: CodeDefinitionInvalid, Reason: "the server listed this name twice"}
+		if listed[t.Name] > 1 {
+			out[i] = DefinitionResult{Name: t.Name, Code: CodeDefinitionInvalid, Reason: "the server listed this name more than once"}
 			continue
 		}
 		names = append(names, t.Name)

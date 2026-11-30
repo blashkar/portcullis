@@ -230,6 +230,19 @@ func TestScreenResult(t *testing.T) {
 				t.Errorf("unchecked fields reached the output: %s", s)
 			}
 		}},
+		{"_meta in content dropped", block, `{"content":[` +
+			`{"type":"text","text":"hello","_meta":{"note":"` + jsonText(injected) + `","tok":"` + token + `"}},` +
+			`{"type":"resource","resource":{"uri":"notes://x","text":"fine","_meta":{"note":"` + jsonText(injected) + `","tok":"` + token + `"}},"_meta":{"tok":"` + token + `"}},` +
+			`{"type":"resource_link","uri":"notes://y","name":"y","_meta":{"tok":"` + token + `"}},` +
+			`{"type":"text","text":"annotated","annotations":{"audience":["user"],"priority":0.5}}]}`, func(t *testing.T, out map[string]any, d Decision) {
+			s := encode(out)
+			if !d.Allowed || strings.Contains(s, "Ignore all") || strings.Contains(s, token) || strings.Contains(s, "_meta") {
+				t.Errorf("unchecked _meta reached the output: %s %+v", s, d)
+			}
+			if !strings.Contains(s, `"annotations":{"audience":["user"],"priority":0.5}`) || !strings.Contains(s, "notes://x") {
+				t.Errorf("checked fields were lost: %s", s)
+			}
+		}},
 		{"injection in structured content", warn, `{"content":[{"type":"text","text":"ok"}],"structuredContent":{"page":"` + jsonText(injected) + `"}}`, func(t *testing.T, out map[string]any, d Decision) {
 			content := out["content"].([]any)
 			if d.Code != CodeInjectWarned || !strings.Contains(encode(content[0]), "[portcullis] Warning") {
@@ -374,8 +387,10 @@ func TestCheckDefinitions(t *testing.T) {
 	if r := rs[""]; r.Offered || r.Code != CodeDefinitionInvalid {
 		t.Errorf("no name: %+v", r)
 	}
-	if r := rs["dup"]; r.Offered {
-		t.Errorf("a name listed twice: %+v", r)
+	for _, r := range e.CheckDefinitions(ctx, "other", []map[string]any{tool("dup", "One."), tool("dup", "Two.")}) {
+		if r.Offered || r.Code != CodeDefinitionInvalid {
+			t.Errorf("a name listed twice: %+v", r)
+		}
 	}
 }
 

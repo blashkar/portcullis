@@ -48,7 +48,7 @@ func (e *Engine) ScreenResult(ctx context.Context, c Call, result map[string]any
 	if content == nil {
 		content = []any{}
 	}
-	out["content"] = content
+	out["content"] = dropMeta(content)
 	if checked.IsError {
 		out["isError"] = true
 	}
@@ -136,4 +136,24 @@ func toGeneric(v any) (any, error) {
 	dec.UseNumber()
 	var out any
 	return out, dec.Decode(&out)
+}
+
+// dropMeta removes every _meta from checked content, in content items and
+// in embedded resources: the checks read only the text a model sees, so
+// _meta, which can carry anything, was never checked. The other fields the
+// SDK models are kept: annotations are structured (audience, priority,
+// lastModified), and the text fields were checked.
+func dropMeta(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		delete(v, "_meta")
+		for _, x := range v {
+			dropMeta(x)
+		}
+	case []any:
+		for _, x := range v {
+			dropMeta(x)
+		}
+	}
+	return v
 }
