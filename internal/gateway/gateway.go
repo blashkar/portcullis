@@ -372,6 +372,11 @@ func (g *Gateway) toolHandler(upstream, tool string) mcp.ToolHandler {
 		if err != nil {
 			return nil, err
 		}
+		// The tool may have been held while the call waited for approval:
+		// what was approved was a call to the old definition.
+		if reason := g.heldReason(req.Params.Name); reason != "" {
+			return nil, refuseHeld(ctx, req.Params.Name, reason)
+		}
 		s, err := g.session(upstream)
 		if err != nil {
 			return nil, err

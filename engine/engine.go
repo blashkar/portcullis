@@ -411,6 +411,12 @@ func (e *Engine) CheckCall(ctx context.Context, c Call) Decision {
 	d.Code = callCode(err, n)
 	d.Error = rpcError(err)
 	d.Args = e.recordArgs(forward)
+	// A listing while the call waited for approval may have held the tool:
+	// what was approved was a call to the old definition.
+	if reason, ok := e.offeredReason(c.Server, c.Tool); d.Allowed && !ok {
+		d.Allowed, d.Code, d.Reason = false, CodeNotOffered, reason
+		d.Error = &Error{Code: CodeToolHeld, Message: fmt.Sprintf("portcullis: %s on %s isn't offered: %s", c.Tool, c.Server, reason)}
+	}
 	if !d.Allowed {
 		d.Forward = nil
 	}
