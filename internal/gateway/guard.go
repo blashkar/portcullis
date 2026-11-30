@@ -12,119 +12,33 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/blashkar/portcullis/internal/approval"
 	"github.com/blashkar/portcullis/internal/audit"
-	"github.com/blashkar/portcullis/internal/glob"
+	"github.com/blashkar/portcullis/internal/core"
 	"github.com/blashkar/portcullis/internal/pin"
-	"github.com/blashkar/portcullis/internal/policy"
-	"github.com/blashkar/portcullis/internal/redact"
-	"github.com/blashkar/portcullis/internal/scan"
 )
 
 // CodeToolHeld is the JSON-RPC error code for a call to a tool portcullis
 // is holding back: one whose definition changed, that hasn't been approved,
 // or that looks poisoned.
-const CodeToolHeld = -32031
+const CodeToolHeld = core.CodeToolHeld
 
 // ScanOptions configure the tool-poisoning scanner.
-type ScanOptions struct {
-	Enabled bool
-	// Hide holds back tools with a high-severity finding; otherwise
-	// findings are only logged and recorded.
-	Hide bool
-	// Ignore lists tools that aren't scanned.
-	Ignore glob.Patterns
-}
+type ScanOptions = core.ScanOptions
 
 // DefaultPinPoll is how often the gateway checks the pin file for tools
 // approved by "portcullis pin approve".
 const DefaultPinPoll = 2 * time.Second
-
-// callNote collects what the gateway did to a request, for its audit event.
-// The observe middleware puts one in the context; handlers fill it in.
-type callNote struct {
-	decision *policy.Decision
-	held     string // why the tool is held, if it is
-	redacted redact.Counts
-	// injection summarizes what the injection checks found, if anything,
-	// and injected is whether they judged it an injection.
-	injection string
-	injected  bool
-	withheld  bool // the result was withheld as an injection
-	// withheldText is what was withheld, redacted, for the audit log.
-	withheldText string
-	// approval is how a call that needed a person's approval ended.
-	approval approval.Outcome
-}
-
-type noteKey struct{}
-
-func noteFrom(ctx context.Context) *callNote {
-	n, _ := ctx.Value(noteKey{}).(*callNote)
-	return n
-}
-
-// toolCheck is the outcome of checking one tool's, prompt's or resource's
-// definition.
-type toolCheck struct {
-	status   pin.Status // 0 without pinning
-	findings []scan.Finding
-	held     string // why it is held back; "" if it's offered
-}
-
-// offering is a tool, prompt or resource an upstream offers, to check.
-type offering struct {
-	def  pin.Definition        // as the client will see it
-	scan func() []scan.Finding // the scanner's findings
-}
 
 // firstRunKey marks the context of the first listing of a server the pin
 // file has nothing from, whose definitions HoldAfterFirst pins.
 type firstRunKey struct{}
 
 // check pins and scans what an upstream offers, keyed by pin key, and says
-// which of it to hold back.
-func (g *Gateway) check(ctx context.Context, u *upstream, offered map[string]offering) (map[string]toolCheck, error) {
-	out := make(map[string]toolCheck, len(offered))
-	var statuses map[string]pin.Status
-	if g.opts.Pins != nil {
-		defs := make(map[string]pin.Definition, len(offered))
-		for key, o := range offered {
-			defs[key] = o.def
-		}
-		var err error
-		if statuses, err = g.opts.Pins.Check(u.name, ctx.Value(firstRunKey{}) == true, defs); err != nil {
-			return nil, err
-		}
-	}
-	sc := g.opts.Scan
-	for key, o := range offered {
-		c := toolCheck{status: statuses[key]}
-		if sc.Enabled && !sc.Ignore.Match(key) {
-			c.findings = o.scan()
-		}
-		review := "review it with `portcullis pin diff " + key + "` and approve it with `portcullis pin approve " + key + "`"
-		switch {
-		case c.status == pin.Changed:
-			c.held = "its definition changed since it was approved; " + review
-		case c.status == pin.New:
-			c.held = "it is new and hasn't been approved; " + review
-		case sc.Hide && scan.Max(c.findings) == scan.High:
-			c.held = "its definition looks like tool poisoning (" + firstHigh(c.findings).String() + "); if you trust it, add it to scan.ignore in the config"
-		}
-		g.report(u, key, o.def, c)
-		out[key] = c
-	}
-	return out, nil
-}
-
-func firstHigh(fs []scan.Finding) scan.Finding {
-	for _, f := range fs {
-		if f.Severity == scan.High {
-			return f
-		}
-	}
-	return scan.Finding{}
+// which of it to hold back, reporting each outcome.
+func (g *Gateway) check(ctx context.Context, u *upstream, offered map[string]core.Offering) (map[string]core.DefinitionCheck, error) {
+	return g.core.Check(u.name, ctx.Value(firstRunKey{}) == true, offered, func(key string, def pin.Definition, c core.DefinitionCheck) {
+		g.report(u, key, def, c)
+	})
 }
 
 // maxReports is how many reports the gateway remembers per definition
@@ -134,16 +48,16 @@ const maxReports = 4
 // report logs and records what checking a tool, prompt or resource found,
 // once per version of its definition: a server re-listing it doesn't
 // repeat the report.
-func (g *Gateway) report(u *upstream, name string, def pin.Definition, c toolCheck) {
+func (g *Gateway) report(u *upstream, name string, def pin.Definition, c core.DefinitionCheck) {
 	var method string
 	switch {
-	case c.status == pin.Changed:
+	case c.Status == pin.Changed:
 		method = audit.DefinitionChanged
-	case c.held != "":
+	case c.Held != "":
 		method = audit.DefinitionHeld
-	case len(c.findings) > 0:
+	case len(c.Findings) > 0:
 		method = audit.DefinitionFlagged
-	case c.status == pin.Pinned:
+	case c.Status == pin.Pinned:
 		method = audit.DefinitionPinned
 	default:
 		return
@@ -153,25 +67,25 @@ func (g *Gateway) report(u *upstream, name string, def pin.Definition, c toolChe
 	}
 
 	var findings []string
-	for _, f := range c.findings {
+	for _, f := range c.Findings {
 		findings = append(findings, f.String())
 	}
 	e := audit.Event{
 		Time: time.Now(), Direction: audit.Internal, Upstream: u.name, Method: method, Tool: name,
-		Reason: c.held, Findings: strings.Join(findings, "; "), IsError: c.held != "",
+		Reason: c.Held, Findings: strings.Join(findings, "; "), IsError: c.Held != "",
 	}
 	if method != audit.DefinitionPinned && (g.opts.Recorder != nil || g.opts.Observer != nil) {
 		e.Params = marshal(def)
 	}
 	attrs := []any{"upstream", u.name, pin.KindOf(name), name}
-	if c.held != "" {
-		attrs = append(attrs, "reason", c.held)
+	if c.Held != "" {
+		attrs = append(attrs, "reason", c.Held)
 	}
 	if len(findings) > 0 {
 		attrs = append(attrs, "findings", e.Findings)
 	}
 	switch {
-	case c.held != "":
+	case c.Held != "":
 		g.log.Warn(pin.KindOf(name)+" held back", attrs...)
 	case method == audit.DefinitionFlagged:
 		g.log.Warn(pin.KindOf(name)+" definition flagged", attrs...)
@@ -203,7 +117,7 @@ func (g *Gateway) reportedBefore(u *upstream, name, report string) bool {
 // forgetReports forgets the reports about definitions of kind the upstream
 // no longer lists, so what is remembered is bounded by what it lists now.
 // g.mu must be held.
-func (g *Gateway) forgetReports(u *upstream, kind string, listed map[string]offering) {
+func (g *Gateway) forgetReports(u *upstream, kind string, listed map[string]core.Offering) {
 	for name := range u.reported {
 		if _, ok := listed[name]; !ok && pin.KindOf(name) == kind {
 			delete(u.reported, name)
@@ -232,8 +146,8 @@ func (g *Gateway) guard(next mcp.MethodHandler) mcp.MethodHandler {
 			}
 		}
 		if reason := g.heldReason(key); key != "" && reason != "" {
-			if n := noteFrom(ctx); n != nil {
-				n.held = reason
+			if n := core.NoteFrom(ctx); n != nil {
+				n.Held = reason
 			}
 			data, _ := json.Marshal(map[string]string{"reason": reason})
 			return nil, &jsonrpc.Error{
@@ -330,87 +244,4 @@ func (g *Gateway) watchPins(ctx context.Context) {
 			}
 		}
 	}
-}
-
-// redactContent redacts secrets in content the model will read.
-func (g *Gateway) redactContent(content []mcp.Content, counts redact.Counts) {
-	for _, c := range content {
-		switch c := c.(type) {
-		case *mcp.TextContent:
-			c.Text = g.redactString(c.Text, counts)
-		case *mcp.EmbeddedResource:
-			g.redactResourceContents(c.Resource, counts)
-		case *mcp.ResourceLink:
-			c.URI = g.redactString(c.URI, counts)
-			c.Name = g.redactString(c.Name, counts)
-			c.Title = g.redactString(c.Title, counts)
-			c.Description = g.redactString(c.Description, counts)
-		}
-	}
-}
-
-// redactResourceContents redacts a resource's text, and its blob if that
-// is text too.
-func (g *Gateway) redactResourceContents(r *mcp.ResourceContents, counts redact.Counts) {
-	if r == nil {
-		return
-	}
-	r.Text = g.redactString(r.Text, counts)
-	if b, ok := blobText(r.Blob); ok {
-		if out := g.redactString(b, counts); out != b {
-			r.Blob = []byte(out)
-		}
-	}
-}
-
-func (g *Gateway) redactString(s string, counts redact.Counts) string {
-	out, c := g.opts.Redactor.String(s)
-	counts.Add(c)
-	return out
-}
-
-func (g *Gateway) redactToolResult(ctx context.Context, res *mcp.CallToolResult) {
-	if g.opts.Redactor == nil || res == nil {
-		return
-	}
-	counts := redact.Counts{}
-	g.redactContent(res.Content, counts)
-	if res.StructuredContent != nil {
-		res.StructuredContent = g.opts.Redactor.Value(res.StructuredContent, counts)
-	}
-	g.noteRedactions(ctx, counts)
-}
-
-func (g *Gateway) redactResource(ctx context.Context, res *mcp.ReadResourceResult) {
-	if g.opts.Redactor == nil || res == nil {
-		return
-	}
-	counts := redact.Counts{}
-	for _, c := range res.Contents {
-		g.redactResourceContents(c, counts)
-	}
-	g.noteRedactions(ctx, counts)
-}
-
-func (g *Gateway) redactPrompt(ctx context.Context, res *mcp.GetPromptResult) {
-	if g.opts.Redactor == nil || res == nil {
-		return
-	}
-	counts := redact.Counts{}
-	for _, m := range res.Messages {
-		if m != nil {
-			g.redactContent([]mcp.Content{m.Content}, counts)
-		}
-	}
-	g.noteRedactions(ctx, counts)
-}
-
-func (g *Gateway) noteRedactions(ctx context.Context, counts redact.Counts) {
-	if len(counts) == 0 {
-		return
-	}
-	if n := noteFrom(ctx); n != nil {
-		n.redacted = counts
-	}
-	g.log.Warn("redacted secrets", "redacted", counts.String())
 }

@@ -20,26 +20,23 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/blashkar/portcullis/internal/approval"
 	"github.com/blashkar/portcullis/internal/audit"
 	"github.com/blashkar/portcullis/internal/config"
+	"github.com/blashkar/portcullis/internal/core"
 	"github.com/blashkar/portcullis/internal/pin"
 	"github.com/blashkar/portcullis/internal/policy"
 	"github.com/blashkar/portcullis/internal/redact"
@@ -47,7 +44,7 @@ import (
 
 // CodePolicyBlocked is the JSON-RPC error code for a tool call the policy
 // stopped. The error's data says which rule and why.
-const CodePolicyBlocked = -32030
+const CodePolicyBlocked = core.CodePolicyBlocked
 
 // Recorder stores audit events. *audit.Store implements it.
 type Recorder interface {
@@ -82,6 +79,7 @@ type Options struct {
 type Gateway struct {
 	opts   Options
 	log    *slog.Logger
+	core   *core.Core
 	server *mcp.Server
 
 	mu        sync.Mutex
@@ -122,9 +120,17 @@ func New(opts Options) *Gateway {
 	if opts.Logger == nil {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
+	co := core.Options{
+		Logger: opts.Logger, Policy: opts.Policy, Approver: opts.Approver, Scan: opts.Scan,
+		Redactor: opts.Redactor, Inject: opts.Inject, KeepWithheld: opts.Recorder != nil,
+	}
+	if opts.Pins != nil {
+		co.Pins = opts.Pins
+	}
 	g := &Gateway{
 		opts:      opts,
 		log:       opts.Logger,
+		core:      core.New(co),
 		upstreams: map[string]*upstream{},
 		resources: map[string]string{},
 
@@ -355,21 +361,9 @@ func (g *Gateway) setHeld(u *upstream, kind string, held map[string]string) {
 
 func (g *Gateway) toolHandler(upstream, tool string) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		args, forward, err := decodeArgs(req.Params.Arguments)
+		forward, err := g.core.CheckCall(ctx, req.Params.Name, upstream, req.Params.Arguments)
 		if err != nil {
-			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: err.Error()}
-		}
-		if g.opts.Policy != nil {
-			d := g.opts.Policy.Check(policy.Call{Tool: req.Params.Name, Server: upstream, Args: args})
-			g.noteDecision(ctx, req.Params.Name, d)
-			switch {
-			case g.needsApproval(d):
-				if err := g.askApproval(ctx, req.Params.Name, upstream, forward, d); err != nil {
-					return nil, err
-				}
-			case d.Blocked():
-				return nil, blockedError(req.Params.Name, d)
-			}
+			return nil, err
 		}
 		s, err := g.session(upstream)
 		if err != nil {
@@ -383,110 +377,21 @@ func (g *Gateway) toolHandler(upstream, tool string) mcp.ToolHandler {
 			InputResponses: req.Params.InputResponses,
 			RequestState:   req.Params.RequestState,
 		})
-		g.redactToolResult(ctx, res)
-		return g.checkToolResult(ctx, req.Params.Name, res), g.checkError(ctx, req.Params.Name, err)
+		g.core.RedactToolResult(ctx, res)
+		return g.core.CheckToolResult(ctx, req.Params.Name, res), g.core.CheckError(ctx, req.Params.Name, err)
 	}
 }
 
-// decodeArgs decodes a tool call's arguments for the policy to check, and
-// encodes them again for the upstream. Forwarding the re-encoded arguments
-// means the server gets exactly what the policy saw: if the client sent a
-// key twice, say, the server can't read the copy the policy didn't.
+// decodeArgs decodes a tool call's arguments as the policy sees them, and
+// the arguments to forward.
 func decodeArgs(raw json.RawMessage) (map[string]any, json.RawMessage, error) {
-	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
-		return map[string]any{}, nil, nil
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber() // keep large integers exact
-	var args map[string]any
-	if err := dec.Decode(&args); err != nil || args == nil {
-		return nil, nil, errors.New("tool arguments must be a JSON object")
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, nil, errors.New("tool arguments must be a single JSON object")
-	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(args); err != nil {
-		return nil, nil, err
-	}
-	forward := json.RawMessage(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
-	return celValue(args).(map[string]any), forward, nil
+	return core.DecodeArgs(raw)
 }
 
 // PolicyArgs decodes a tool call's arguments as the gateway does before the
 // policy checks them, for checking recorded calls again.
 func PolicyArgs(raw json.RawMessage) (map[string]any, error) {
-	args, _, err := decodeArgs(raw)
-	return args, err
-}
-
-// celValue turns the json.Numbers in a decoded value into int64 or float64,
-// which CEL understands.
-func celValue(v any) any {
-	switch v := v.(type) {
-	case json.Number:
-		if i, err := v.Int64(); err == nil {
-			return i
-		}
-		f, _ := v.Float64()
-		return f
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for k, x := range v {
-			out[k] = celValue(x)
-		}
-		return out
-	case []any:
-		out := make([]any, len(v))
-		for i, x := range v {
-			out[i] = celValue(x)
-		}
-		return out
-	default:
-		return v
-	}
-}
-
-// blockedError is the error a blocked call gets.
-func blockedError(tool string, d policy.Decision) error {
-	rule := "the default policy"
-	if d.Rule != "" {
-		rule = "rule " + strconv.Quote(d.Rule)
-	}
-	var msg string
-	switch {
-	case d.RateLimited:
-		msg = fmt.Sprintf("portcullis: %s is rate limited (%s): %s", tool, rule, d.Reason)
-	case d.Action == policy.RequireApproval:
-		msg = fmt.Sprintf("portcullis: %s needs a person's approval (%s), and no approver is configured", tool, rule)
-	default:
-		msg = fmt.Sprintf("portcullis: the policy does not allow %s (%s)", tool, rule)
-		if d.Reason != "" && d.Reason != "no rule matched" {
-			msg += ": " + d.Reason
-		}
-	}
-	data, _ := json.Marshal(map[string]string{"decision": d.Outcome(), "rule": d.Rule, "reason": d.Reason})
-	return &jsonrpc.Error{Code: CodePolicyBlocked, Message: msg, Data: data}
-}
-
-func (g *Gateway) noteDecision(ctx context.Context, tool string, d policy.Decision) {
-	if n := noteFrom(ctx); n != nil {
-		n.decision = &d
-	}
-	attrs := []any{"tool", tool, "decision", d.Outcome(), "rule", d.Rule, "reason", d.Reason}
-	if d.Blocked() && !g.needsApproval(d) {
-		g.log.Warn("call blocked by policy", attrs...)
-	}
-	if w := d.Would; w != nil {
-		g.log.Warn("log_only policy would decide differently", "tool", tool, "decision", d.Outcome(), "would", w.Outcome(), "rule", w.Rule, "reason", w.Reason)
-	}
-}
-
-// needsApproval reports whether a call waits for a person's decision.
-func (g *Gateway) needsApproval(d policy.Decision) bool {
-	return d.Action == policy.RequireApproval && !d.RateLimited && g.opts.Approver != nil
+	return core.PolicyArgs(raw)
 }
 
 func (g *Gateway) resourceHandler(upstream string) mcp.ResourceHandler {
@@ -497,11 +402,11 @@ func (g *Gateway) resourceHandler(upstream string) mcp.ResourceHandler {
 		}
 		defer g.expectProgress(upstream, req.Params.GetProgressToken())()
 		res, err := s.ReadResource(ctx, &mcp.ReadResourceParams{Meta: req.Params.Meta, URI: req.Params.URI})
-		g.redactResource(ctx, res)
+		g.core.RedactResource(ctx, res)
 		if err != nil {
-			return nil, g.checkError(ctx, req.Params.URI, err)
+			return nil, g.core.CheckError(ctx, req.Params.URI, err)
 		}
-		if berr := g.checkResource(ctx, req.Params.URI, res); berr != nil {
+		if berr := g.core.CheckResource(ctx, req.Params.URI, res); berr != nil {
 			return nil, berr
 		}
 		return res, nil
@@ -595,40 +500,40 @@ func (g *Gateway) observe(dir string) mcp.Middleware {
 			if dir == audit.ClientToServer {
 				g.noteClient(req)
 			}
-			var note callNote
+			var note core.Note
 			if dir == audit.ClientToServer {
-				ctx = context.WithValue(ctx, noteKey{}, &note)
+				ctx = core.WithNote(ctx, &note)
 			}
 			start := time.Now()
 			res, err := next(ctx, method, req)
 			e := audit.Event{Time: start, Direction: dir, Method: method, Duration: time.Since(start), Error: errString(err), IsError: err != nil}
 			g.describe(&e, req.GetParams(), res)
-			if d := note.decision; d != nil {
+			if d := note.Decision; d != nil {
 				e.Decision, e.Rule, e.Reason = d.Outcome(), d.Rule, d.Reason
 				if d.Would != nil {
 					e.WouldDecision, e.WouldRule = d.Would.Outcome(), d.Would.Rule
 				}
 			}
-			if note.approval != 0 {
-				e.Reason = approvalReason(note.approval)
-				if note.approval == approval.Approved {
+			if note.Approval != 0 {
+				e.Reason = core.ApprovalReason(note.Approval)
+				if note.Approval == approval.Approved {
 					e.Decision = audit.DecisionApproved
 				}
 			}
-			if note.held != "" {
-				e.Decision, e.Reason = audit.DecisionHeld, note.held
+			if note.Held != "" {
+				e.Decision, e.Reason = audit.DecisionHeld, note.Held
 			}
 			var findings []string
-			if len(note.redacted) > 0 {
-				findings = append(findings, "redacted: "+note.redacted.String())
+			if len(note.Redacted) > 0 {
+				findings = append(findings, "redacted: "+note.Redacted.String())
 			}
-			if note.injection != "" {
-				findings = append(findings, note.injection)
+			if note.Injection != "" {
+				findings = append(findings, note.Injection)
 			}
 			e.Findings = strings.Join(findings, "; ")
-			e.Withheld = note.withheldText
+			e.Withheld = note.WithheldText
 			g.logEvent(e)
-			g.record(context.WithoutCancel(ctx), e, note.details())
+			g.record(context.WithoutCancel(ctx), e, details(&note))
 			return res, err
 		}
 	}

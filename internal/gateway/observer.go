@@ -1,6 +1,9 @@
 package gateway
 
-import "github.com/blashkar/portcullis/internal/audit"
+import (
+	"github.com/blashkar/portcullis/internal/audit"
+	"github.com/blashkar/portcullis/internal/core"
+)
 
 // Observer is told about each event as it happens, with details the audit
 // log keeps only as text.
@@ -22,19 +25,19 @@ type Details struct {
 	Withheld bool
 }
 
-func (n *callNote) details() Details {
+func details(n *core.Note) Details {
 	var d Details
-	if len(n.redacted) > 0 {
+	if len(n.Redacted) > 0 {
 		d.Redacted = map[string]int{}
-		for kind, secrets := range n.redacted {
+		for kind, secrets := range n.Redacted {
 			d.Redacted[kind] = len(secrets)
 		}
 	}
-	d.Injection = n.injected
-	d.Suspicious = n.injection != "" && !n.injected
-	d.Withheld = n.withheld
-	if n.approval != 0 {
-		d.Approval = n.approval.String()
+	d.Injection = n.Injected
+	d.Suspicious = n.Injection != "" && !n.Injected
+	d.Withheld = n.Withheld
+	if n.Approval != 0 {
+		d.Approval = n.Approval.String()
 	}
 	return d
 }

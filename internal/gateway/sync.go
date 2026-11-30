@@ -8,6 +8,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/blashkar/portcullis/internal/config"
+	"github.com/blashkar/portcullis/internal/core"
 	"github.com/blashkar/portcullis/internal/pin"
 	"github.com/blashkar/portcullis/internal/scan"
 )
@@ -59,11 +60,11 @@ func syncFeature[T any](ctx context.Context, g *Gateway, u *upstream, f feature[
 
 	others := g.otherToolNames(u.name)
 	keys := make(map[string]string, len(offered)) // name → pin key
-	toCheck := make(map[string]offering, len(offered))
+	toCheck := make(map[string]core.Offering, len(offered))
 	for name, x := range offered {
 		def := f.def(x)
 		keys[name] = def.Key()
-		toCheck[def.Key()] = offering{def: def, scan: func() []scan.Finding { return f.scan(x, others) }}
+		toCheck[def.Key()] = core.Offering{Def: def, Scan: func() []scan.Finding { return f.scan(x, others) }}
 	}
 	checks, err := g.check(ctx, u, toCheck)
 	if err != nil {
@@ -74,7 +75,7 @@ func syncFeature[T any](ctx context.Context, g *Gateway, u *upstream, f feature[
 	held := map[string]string{}
 	for name, x := range offered {
 		key := keys[name]
-		if r := checks[key].held; r != "" {
+		if r := checks[key].Held; r != "" {
 			held[key] = r
 			continue
 		}
@@ -171,11 +172,11 @@ func (g *Gateway) promptHandler(upstream, name, original string) mcp.PromptHandl
 		}
 		defer g.expectProgress(upstream, req.Params.GetProgressToken())()
 		res, err := s.GetPrompt(ctx, &mcp.GetPromptParams{Meta: req.Params.Meta, Name: original, Arguments: req.Params.Arguments})
-		g.redactPrompt(ctx, res)
+		g.core.RedactPrompt(ctx, res)
 		if err != nil {
-			return nil, g.checkError(ctx, name, err)
+			return nil, g.core.CheckError(ctx, name, err)
 		}
-		if berr := g.checkPrompt(ctx, name, res); berr != nil {
+		if berr := g.core.CheckPrompt(ctx, name, res); berr != nil {
 			return nil, berr
 		}
 		return res, nil
