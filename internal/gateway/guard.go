@@ -145,6 +145,13 @@ func (g *Gateway) guard(next mcp.MethodHandler) mcp.MethodHandler {
 				key = pin.FromResource(&mcp.Resource{URI: p.URI}).Key()
 			}
 		}
+		if key != "" && g.opts.AuditRequired && g.auditDown.Load() {
+			return nil, &jsonrpc.Error{
+				Code: CodeAuditUnavailable,
+				Message: "portcullis: the audit log can't be written, so calls are refused until it can " +
+					"(audit.on_failure: block); see portcullis's log",
+			}
+		}
 		if reason := g.heldReason(key); key != "" && reason != "" {
 			if n := core.NoteFrom(ctx); n != nil {
 				n.Held = reason
@@ -157,6 +164,25 @@ func (g *Gateway) guard(next mcp.MethodHandler) mcp.MethodHandler {
 			}
 		}
 		return next(ctx, method, req)
+	}
+}
+
+// CodeAuditUnavailable is the JSON-RPC error code for a call refused
+// because the audit log can't be written and Options.AuditRequired is set.
+const CodeAuditUnavailable = -32032
+
+// AuditFailed notes that writing the audit log failed. With
+// Options.AuditRequired, calls are refused until AuditWorking.
+func (g *Gateway) AuditFailed(err error) {
+	if g.opts.AuditRequired && !g.auditDown.Swap(true) {
+		g.log.Error("the audit log can't be written: refusing calls until it can", "err", err)
+	}
+}
+
+// AuditWorking notes that a write to the audit log succeeded.
+func (g *Gateway) AuditWorking() {
+	if g.auditDown.Swap(false) {
+		g.log.Info("the audit log is written again: accepting calls")
 	}
 }
 

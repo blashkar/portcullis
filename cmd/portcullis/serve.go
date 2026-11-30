@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -106,6 +107,9 @@ func runServe(ctx context.Context, opts serveOptions) error {
 		return err
 	}
 	gwOpts := gateway.Options{Version: version, SessionID: sessionID, Logger: log, Policy: pol, Redactor: redactor}
+	// The gateway, once made: the audit queue's writer tells it how writes
+	// go, from its own goroutine.
+	var auditGW atomic.Pointer[gateway.Gateway]
 	if path := cfg.PinsPath(); path != "" {
 		gwOpts.Pins = pin.Open(path, cfg.NewTools())
 		log.Info("pinning tool definitions", "path", path)
@@ -152,7 +156,17 @@ func runServe(ctx context.Context, opts serveOptions) error {
 		}()
 		// Events are written in the background, off the calls' path. The
 		// queue is closed, writing what's left, before the session ends.
-		queue := audit.NewQueue(store, auditQueueSize, func(err error) { log.Error("writing the audit log", "err", err) })
+		gwOpts.AuditRequired = cfg.Audit.OnFailure == "block"
+		queue := audit.NewQueueReporting(store, auditQueueSize, func(err error) {
+			log.Error("writing the audit log", "err", err)
+			if gw := auditGW.Load(); gw != nil {
+				gw.AuditFailed(err)
+			}
+		}, func() {
+			if gw := auditGW.Load(); gw != nil {
+				gw.AuditWorking()
+			}
+		})
 		defer queue.Close()
 		if keep := cfg.Retention(); keep > 0 {
 			stop := pruneAudit(ctx, store, keep, sessionID, log)
@@ -220,6 +234,7 @@ func runServe(ctx context.Context, opts serveOptions) error {
 		gwOpts.Observer = obs
 	}
 	gw = gateway.New(gwOpts)
+	auditGW.Store(gw)
 	defer func() {
 		if err := gw.Close(); err != nil {
 			log.Debug("closing upstreams", "err", err)

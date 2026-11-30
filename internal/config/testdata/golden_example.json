@@ -26,7 +26,8 @@
     "Path": "portcullis.db",
     "Disabled": false,
     "MaxPayload": 65536,
-    "Retention": "90d"
+    "Retention": "90d",
+    "OnFailure": "log"
   },
   "Policy": {
     "Default": "allow",

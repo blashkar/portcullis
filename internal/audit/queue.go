@@ -20,6 +20,7 @@ const maxBatch = 256
 type Queue struct {
 	store *Store
 	onErr func(error)
+	onOK  func() // told when a write succeeds, after onErr may have been
 	ch    chan Event
 
 	mu     sync.RWMutex // held for reading while sending, for writing to close
@@ -30,7 +31,14 @@ type Queue struct {
 // NewQueue starts a Queue that holds up to size events waiting to be
 // written. onErr, if not nil, is told about each failed write.
 func NewQueue(s *Store, size int, onErr func(error)) *Queue {
-	q := &Queue{store: s, onErr: onErr, ch: make(chan Event, max(size, 1)), done: make(chan struct{})}
+	return NewQueueReporting(s, size, onErr, nil)
+}
+
+// NewQueueReporting is NewQueue that also tells onOK, if not nil, about
+// each write that succeeds, so a caller can tell when the log works again
+// after a failure.
+func NewQueueReporting(s *Store, size int, onErr func(error), onOK func()) *Queue {
+	q := &Queue{store: s, onErr: onErr, onOK: onOK, ch: make(chan Event, max(size, 1)), done: make(chan struct{})}
 	go q.run()
 	return q
 }
@@ -66,8 +74,11 @@ func (q *Queue) Close() {
 }
 
 func (q *Queue) report(err error) {
-	if err != nil && q.onErr != nil {
+	switch {
+	case err != nil && q.onErr != nil:
 		q.onErr(err)
+	case err == nil && q.onOK != nil:
+		q.onOK()
 	}
 }
 

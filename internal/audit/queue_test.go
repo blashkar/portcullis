@@ -279,3 +279,20 @@ func TestOldMethodNamesReadAsNew(t *testing.T) {
 		t.Errorf("filter tools/call: %d events", len(es))
 	}
 }
+
+// A caller can tell when writing works again after a failure.
+func TestQueueReportsWritesThatWork(t *testing.T) {
+	s, _ := openTestStore(t, 0)
+	startSession(t, s, "s", time.Now())
+	var failed, ok int
+	q := NewQueueReporting(s, 1, func(error) { failed++ }, func() { ok++ })
+	for _, id := range []string{"missing", "s"} {
+		if err := q.Record(context.Background(), Event{SessionID: id, Time: time.Now(), Direction: ClientToServer, Method: "m"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	q.Close()
+	if failed != 1 || ok != 1 {
+		t.Errorf("%d failed, %d worked; want 1 and 1", failed, ok)
+	}
+}
