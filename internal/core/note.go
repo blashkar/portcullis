@@ -21,8 +21,10 @@ type Note struct {
 	Withheld  bool // the result was withheld as an injection
 	// WithheldText is what was withheld, redacted, for the audit log.
 	WithheldText string
-	// Approval is how a call that needed a person's approval ended.
-	Approval approval.Outcome
+	// Approval is how a call that needed a person's approval ended, and
+	// ApprovalBy who decided, if the Approver says.
+	Approval   approval.Outcome
+	ApprovalBy string
 }
 
 type noteKey struct{}
