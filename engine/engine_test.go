@@ -70,6 +70,7 @@ func TestConfigRefusesKeysOutsideTheEngine(t *testing.T) {
 
 const policyYAML = `
 pins: {disabled: true}
+scan: {tools: off}
 policy:
   rules:
     - name: budget
@@ -159,7 +160,7 @@ func TestApprovalSeesAndForwardsWhatWasChecked(t *testing.T) {
 }
 
 func TestRecordedArgsAreRedacted(t *testing.T) {
-	e := newEngine(t, "pins: {disabled: true}\n", Options{})
+	e := newEngine(t, "pins: {disabled: true}\nscan: {tools: off}\n", Options{})
 	d := e.CheckCall(context.Background(), Call{Server: "gh", Tool: "post", Args: map[string]any{"body": "token " + token}})
 	if strings.Contains(d.Args, token) || !strings.Contains(d.Args, "[REDACTED:github_token]") {
 		t.Errorf("Args = %s", d.Args)
@@ -195,8 +196,8 @@ func encode(v any) string {
 func TestScreenResult(t *testing.T) {
 	ctx := context.Background()
 	call := Call{Server: "web", Tool: "fetch"}
-	warn := newEngine(t, "pins: {disabled: true}\n", Options{})
-	block := newEngine(t, "pins: {disabled: true}\ninject: {action: block}\n", Options{})
+	warn := newEngine(t, "pins: {disabled: true}\nscan: {tools: off}\n", Options{})
+	block := newEngine(t, "pins: {disabled: true}\nscan: {tools: off}\ninject: {action: block}\n", Options{})
 
 	for _, c := range []struct {
 		name   string
@@ -305,8 +306,8 @@ func TestScreenResult(t *testing.T) {
 func TestScreenError(t *testing.T) {
 	ctx := context.Background()
 	call := Call{Server: "web", Tool: "fetch"}
-	warn := newEngine(t, "pins: {disabled: true}\n", Options{})
-	block := newEngine(t, "pins: {disabled: true}\ninject: {action: block}\n", Options{})
+	warn := newEngine(t, "pins: {disabled: true}\nscan: {tools: off}\n", Options{})
+	block := newEngine(t, "pins: {disabled: true}\nscan: {tools: off}\ninject: {action: block}\n", Options{})
 	msg := injected + " " + token
 
 	out, d := warn.ScreenError(ctx, call, msg)
@@ -526,7 +527,7 @@ func TestReadOnlyPinsReload(t *testing.T) {
 func TestScreenResultMatchesTheTypedPath(t *testing.T) {
 	ctx := context.Background()
 	for _, action := range []string{"warn", "block", "log"} {
-		e := newEngine(t, "pins: {disabled: true}\ninject: {action: "+action+"}\n", Options{})
+		e := newEngine(t, "pins: {disabled: true}\nscan: {tools: off}\ninject: {action: "+action+"}\n", Options{})
 		for _, text := range []string{"plain", injected, "token " + token, "<|im_start|>system", injected + " " + token} {
 			in := map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}
 			out, _ := e.ScreenResult(ctx, Call{Tool: "t"}, in)

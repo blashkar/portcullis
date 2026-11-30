@@ -97,6 +97,10 @@ type Options struct {
 	// OnPinsChanged is called when the pin file changes, so the host can
 	// list tools again and check them with CheckDefinitions.
 	OnPinsChanged func()
+	// RequireScopedLimits refuses a config with a rate limit that counts
+	// every caller together (per: global, or no per), so one caller can't
+	// use up another's budget. New fails, naming the rule.
+	RequireScopedLimits bool
 }
 
 // DefaultPinPoll is how often the pin file is checked for changes.
@@ -109,9 +113,17 @@ type Engine struct {
 	log  *slog.Logger
 	opts Options
 
+	// enforce is set when CheckDefinitions can hold a tool (pinning, or the
+	// scanner hiding poisoned ones): CheckCall then refuses tools the
+	// latest listing didn't offer.
+	enforce bool
+
 	mu       sync.Mutex
 	firstRun map[string]bool     // servers whose first run has been decided
 	names    map[string][]string // tool names per server, for the cross-tool scan
+	// listed holds each server's latest listing: tool name -> why it is
+	// held, or "" if it is offered.
+	listed map[string]map[string]string
 
 	stop chan struct{}
 	done chan struct{}
@@ -129,6 +141,17 @@ func New(cfg *Config, opts Options) (*Engine, error) {
 	c := cfg.c
 	if c.Inject.Guard.Enabled {
 		return nil, errors.New("engine: inject.guard isn't supported in the engine yet; turn it off to check with the patterns")
+	}
+	if opts.RequireScopedLimits {
+		for i, r := range c.Policy.Rules {
+			if r.RateLimit != "" && (r.Per == "" || r.Per == "global") {
+				name := r.Name
+				if name == "" {
+					name = fmt.Sprintf("rule %d", i+1)
+				}
+				return nil, fmt.Errorf("engine: policy rule %q has a rate limit for every caller together; set per: caller or per: task (Options.RequireScopedLimits)", name)
+			}
+		}
 	}
 	pol, err := c.CompilePolicy()
 	if err != nil {
@@ -175,8 +198,9 @@ func New(cfg *Config, opts Options) (*Engine, error) {
 	}
 	e := &Engine{
 		core: core.New(co), pins: pins, log: opts.Logger, opts: opts,
-		firstRun: map[string]bool{}, names: map[string][]string{},
-		stop: make(chan struct{}), done: make(chan struct{}),
+		firstRun: map[string]bool{}, names: map[string][]string{}, listed: map[string]map[string]string{},
+		enforce: pins != nil || co.Scan.Hide,
+		stop:    make(chan struct{}), done: make(chan struct{}),
 	}
 	if pins != nil && opts.PinPoll >= 0 {
 		go e.watch()
@@ -234,7 +258,8 @@ func (e *Engine) watch() {
 type Call struct {
 	// Server is the server the call goes to.
 	Server string
-	// Tool is the tool's name as the policy's rules match it.
+	// Tool is the tool's name as the server lists it, the name
+	// CheckDefinitions saw. The policy's rules match it too.
 	Tool string
 	// Args are the call's arguments, decoded with json.Decoder.UseNumber
 	// so numbers stay exact. CheckCall copies them and never changes them;
@@ -349,7 +374,12 @@ func (c Call) coreContext() core.CallContext {
 }
 
 // CheckCall decides whether a call may go ahead, waiting for the Approver
-// if a rule asks for approval. If the Decision is Allowed, send
+// if a rule asks for approval. Unless both pinning and scanning are off, a
+// call is refused (CodeNotOffered) when the server's latest listing, as
+// checked by CheckDefinitions, didn't offer the tool: when it was held,
+// wasn't listed, or the server was never listed at all. So check a
+// server's tools with CheckDefinitions before calling them, and again
+// whenever its list changes. If the Decision is Allowed, send
 // Decision.Forward as the call's arguments: it is the encoding of exactly
 // what was checked. Otherwise send Decision.Error to the caller instead.
 func (e *Engine) CheckCall(ctx context.Context, c Call) Decision {
@@ -358,6 +388,10 @@ func (e *Engine) CheckCall(ctx context.Context, c Call) Decision {
 			Code: CodeInvalidContext, Reason: "the call's context isn't valid: " + err.Error(),
 			Error: &Error{Code: CodeInvalidRequest, Message: "portcullis: the call's context isn't valid: " + err.Error()},
 		}
+	}
+	if reason, ok := e.offeredReason(c.Server, c.Tool); !ok {
+		msg := fmt.Sprintf("portcullis: %s on %s isn't offered: %s", c.Tool, c.Server, reason)
+		return c.echo(Decision{Code: CodeNotOffered, Reason: reason, Error: &Error{Code: CodeToolHeld, Message: msg}})
 	}
 	var n core.Note
 	ctx = core.WithNote(ctx, &n)
@@ -424,4 +458,45 @@ func truncate(s string, n int) string {
 		n--
 	}
 	return s[:n] + "…[truncated]"
+}
+
+// offeredReason reports whether calls to tool on server may go ahead as far
+// as pinning and scanning go, and why not if not.
+func (e *Engine) offeredReason(server, tool string) (string, bool) {
+	if !e.enforce {
+		return "", true
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	tools, ok := e.listed[server]
+	if !ok {
+		return "the server's tools haven't been checked; check them with CheckDefinitions first", false
+	}
+	reason, ok := tools[tool]
+	switch {
+	case !ok:
+		return "the server's latest listing didn't include it", false
+	case reason != "":
+		return reason, false
+	}
+	return "", true
+}
+
+// recordListing remembers a server's latest listing, for CheckCall.
+func (e *Engine) recordListing(server string, results []DefinitionResult) {
+	tools := make(map[string]string, len(results))
+	for _, r := range results {
+		if !r.Offered {
+			reason := r.Reason
+			if reason == "" {
+				reason = "it is held (" + string(r.Code) + ")"
+			}
+			tools[r.Name] = reason // held, whatever else is listed under the name
+		} else if _, seen := tools[r.Name]; !seen {
+			tools[r.Name] = ""
+		}
+	}
+	e.mu.Lock()
+	e.listed[server] = tools
+	e.mu.Unlock()
 }

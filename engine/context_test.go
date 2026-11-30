@@ -10,7 +10,7 @@ import (
 )
 
 func TestCallContextIsValidated(t *testing.T) {
-	e := newEngine(t, "pins: {disabled: true}\n", Options{})
+	e := newEngine(t, "pins: {disabled: true}\nscan: {tools: off}\n", Options{})
 	ctx := context.Background()
 	bad := map[string]Call{
 		"bidi override in Caller":    {Caller: "spiffe://a\u202e"},
@@ -48,6 +48,7 @@ func TestCallContextIsValidated(t *testing.T) {
 
 const taintPolicy = `
 pins: {disabled: true}
+scan: {tools: off}
 policy:
   rules:
     - name: tainted-sink
@@ -97,7 +98,7 @@ func TestHold(t *testing.T) {
 	ctx := context.Background()
 	var mu sync.Mutex
 	var asked []ApprovalRequest
-	e := newEngine(t, "pins: {disabled: true}\npolicy:\n  rules:\n    - {name: no-rm, tool: rm, action: deny}\n", Options{
+	e := newEngine(t, "pins: {disabled: true}\nscan: {tools: off}\npolicy:\n  rules:\n    - {name: no-rm, tool: rm, action: deny}\n", Options{
 		Approver: approverFunc(func(_ context.Context, r ApprovalRequest) ApprovalOutcome {
 			mu.Lock()
 			asked = append(asked, r)
@@ -124,7 +125,7 @@ func TestHold(t *testing.T) {
 	}
 	mu.Unlock()
 	// No Approver: a held call is refused, whether or not there's a policy.
-	for _, yml := range []string{"pins: {disabled: true}\n", "pins: {disabled: true}\npolicy: {rules: [{tool: x, action: allow}]}\n"} {
+	for _, yml := range []string{"pins: {disabled: true}\nscan: {tools: off}\n", "pins: {disabled: true}\nscan: {tools: off}\npolicy: {rules: [{tool: x, action: allow}]}\n"} {
 		bare := newEngine(t, yml, Options{})
 		if d := bare.CheckCall(ctx, Call{Server: "s", Tool: "send", Hold: "sink"}); d.Allowed || d.Code != CodeApprovalUnavailable {
 			t.Errorf("a hold without an Approver: %+v", d)
@@ -135,7 +136,7 @@ func TestHold(t *testing.T) {
 func TestTaints(t *testing.T) {
 	ctx := context.Background()
 	for _, action := range []string{"warn", "block", "log"} {
-		e := newEngine(t, "pins: {disabled: true}\ninject: {action: "+action+"}\n", Options{})
+		e := newEngine(t, "pins: {disabled: true}\nscan: {tools: off}\ninject: {action: "+action+"}\n", Options{})
 		text := func(s string) map[string]any {
 			return map[string]any{"content": []any{map[string]any{"type": "text", "text": s}}}
 		}

@@ -599,12 +599,13 @@ cfg, _ := engine.Load("checks.yaml") // only the policy, pins, scan, redact and 
 e, _ := engine.New(cfg, engine.Options{Approver: myApprover})
 defer e.Close()
 
+results := e.CheckDefinitions(ctx, "sim", tools) // on every listing; offer only the ones with Offered set
+
 d := e.CheckCall(ctx, engine.Call{Server: "sim", Tool: "send_email", Args: args})
 if !d.Allowed { /* return d.Error to the agent */ }
 // forward d.Forward, the arguments exactly as checked, not args
 
 out, rd := e.ScreenResult(ctx, call, result) // send out, whatever rd says
-results := e.CheckDefinitions(ctx, "sim", tools) // offer only the ones with Offered set
 ```
 
 - **Values in, values out.** Arguments and results are JSON the host has already decoded, with `json.Decoder.UseNumber` so numbers stay exact. `CheckCall` copies the arguments and returns the encoding of exactly what it checked, in `Decision.Forward`. Forwarding that, rather than re-encoding the host's own map, is what guarantees the server gets what the policy saw.
@@ -615,8 +616,10 @@ results := e.CheckDefinitions(ctx, "sim", tools) // offer only the ones with Off
   - The text fields must be valid UTF-8 with only printable characters: no control characters, zero-width spaces or direction overrides. They have length caps, and a tainted call must name its source. Otherwise the call is refused with `call.invalid_context`.
 - **Holds.** `Call.Hold` asks for a person's approval of that call whatever the policy says. It only adds: a call the policy blocks stays blocked, and without an `Approver` a held call is refused. The approval request shows the caller, task, taint, destinations and the host's reason, never the agent's own explanation. Approval requests have their own IDs; `Call.ID` is only echoed.
 - **Taint only goes up.** `ScreenResult` and `ScreenError` set `Decision.Taints` when they find a prompt injection or something suspicious, whatever `inject.action` is. The host should then treat what follows as tainted. Nothing in the engine ever says data is clean.
-- **Several callers.** With `per: caller`, rate limits count each caller apart. Each caller can have at most 32 approvals waiting, with 1,024 in all, so one looping agent can't crowd out the others.
+- **Several callers.** With `per: caller`, rate limits count each caller apart. `Options.RequireScopedLimits` makes `New` refuse any rate limit that counts every caller together, so one caller can't use up another's budget. Each caller can have at most 32 approvals waiting, with 1,024 in all, so one looping agent can't crowd out the others.
 - **Approvals without writing an Approver.** `engine.NewApprovals` keeps the waiting calls; pass it as `Options.Approver`. `Pending()` lists each one with its full request and an ID the engine makes at random, never the host's `Call.ID`, so a host can't decide another caller's call by reusing an ID. `Decide(id, approve, by)` decides one; `by` (who decided, at most 64 printable bytes) comes back in that call's `Decision.Approval.By`, beside the outcome and how long it waited, for the host's record. A call nobody decides is denied after `ApprovalOptions.Timeout` (two minutes by default; keep it under the caller's own timeout).
+- **Held tools stay held.** `CheckCall` refuses a call (`pin.not_offered`, error code `-32031`) to a tool the server's latest listing, as `CheckDefinitions` checked it, didn't offer. That covers a tool that was held, one that wasn't listed, and any tool of a server that was never listed. So a host that misses a refresh or forgets to filter its tool list can't call a held tool. Run `CheckDefinitions` on a server's tools before calling them, and on every new listing. Only with pinning and scanning both off, when nothing can be held, are calls left unrestricted.
+- **Names.** `Call.Tool` is the tool's name as the server lists it, which policy rules match too. Server names use lowercase letters, digits and single hyphens. Pins are kept under `<server>__<tool>`, as `serve` keeps them, so two servers' tools of the same name never share a pin, and `scan.ignore` patterns match those keys.
 - **First runs.** With `new_tools: hold-after-first`, whether a listing is a server's first run is decided from the pin file, the first time `CheckDefinitions` sees the server. A host can't make a later listing count as one.
 - **A reviewed pin file.** `engine.ReadOnlyPins(path)` uses a pin file the engine never writes, so it can live on a read-only filesystem. Nothing is pinned on first sight: a tool the file doesn't approve, or whose definition changed, is held. The file is read again when it changes. A version that can't be read, such as one caught halfway through being replaced, is ignored, and what was approved before stays approved. `Options.OnPinsChanged` tells the host to list tools again. Whoever can write the pin file approves tool definitions, so protect it as you would the policy.
 - **Not in the engine yet:** the guard model (the engine checks with the patterns only, and refuses a config that turns the guard on), and checks on prompts and resources, which the binary still runs.

@@ -46,6 +46,7 @@ const (
 	CodeDefinitionInvalid   Code = "definition.invalid"   // couldn't be read as a tool: held
 	CodeDefinitionUnchecked Code = "definition.unchecked" // pinning and scanning are off
 	CodePinReloadFailed     Code = "pin.reload_failed"
+	CodeNotOffered          Code = "pin.not_offered" // a call to a tool the latest listing didn't offer: refused
 )
 
 // Codes returns every Code the engine can return.
@@ -55,7 +56,7 @@ func Codes() []Code {
 		CodeApprovalCancelled, CodeApprovalRefused, CodeApprovalUnavailable, CodeInvalidArgs, CodeInvalidContext,
 		CodeResultClean, CodeResultRedacted, CodeResultInvalid, CodeInjectBlocked, CodeInjectWarned, CodeInjectLogged,
 		CodeDefinitionApproved, CodeDefinitionPinned, CodeDefinitionNewHeld, CodeRugPullHold, CodePoisonedHold,
-		CodeFlagged, CodeDefinitionInvalid, CodeDefinitionUnchecked, CodePinReloadFailed,
+		CodeFlagged, CodeDefinitionInvalid, CodeDefinitionUnchecked, CodePinReloadFailed, CodeNotOffered,
 	}
 }
 

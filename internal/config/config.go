@@ -235,6 +235,12 @@ type RedactPattern struct {
 
 var serverName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
+// ValidServerName reports whether name can name a server: lowercase
+// letters, digits and single hyphens, so it can't contain Separator.
+func ValidServerName(name string) bool {
+	return serverName.MatchString(name) && !strings.Contains(name, "--")
+}
+
 // Load reads and validates the config file at path.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
@@ -300,7 +306,7 @@ func (c *Config) validate() error {
 	for _, name := range c.ServerNames() {
 		s := c.Servers[name]
 		switch {
-		case !serverName.MatchString(name) || strings.Contains(name, "--"):
+		case !ValidServerName(name):
 			errs = append(errs, fmt.Errorf("server %q: names use lowercase letters, digits and single hyphens", name))
 		case len(s.Command) == 0 || s.Command[0] == "":
 			errs = append(errs, fmt.Errorf("server %q: command is empty", name))

@@ -11,6 +11,7 @@ import (
 
 const approvalPolicy = `
 pins: {disabled: true}
+scan: {tools: off}
 policy:
   rules:
     - {name: sends, tool: send_email, action: require_approval}
