@@ -139,8 +139,12 @@ func New(cfg *Config, opts Options) (*Engine, error) {
 		return nil, err
 	}
 	co := core.Options{Logger: opts.Logger, Policy: pol, Redactor: redactor, KeepWithheld: true}
-	if opts.Approver != nil {
-		co.Approver = approverAdapter{opts.Approver}
+	switch a := opts.Approver.(type) {
+	case nil:
+	case *Approvals:
+		co.Approver = a.b // the broker itself, so who decided comes back too
+	default:
+		co.Approver = approverAdapter{a}
 	}
 	switch c.Scan.Tools {
 	case "", "hide":
@@ -367,7 +371,7 @@ func (e *Engine) CheckCall(ctx context.Context, c Call) Decision {
 		}
 	}
 	if n.Approval != 0 {
-		d.Approval = &Approval{Outcome: ApprovalOutcome(n.Approval), Waited: time.Since(start)}
+		d.Approval = &Approval{Outcome: ApprovalOutcome(n.Approval), By: n.ApprovalBy, Waited: time.Since(start)}
 		d.Reason = core.ApprovalReason(n.Approval)
 	}
 	d.Code = callCode(err, n)

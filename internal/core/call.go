@@ -34,13 +34,22 @@ func (c *Core) askApproval(ctx context.Context, tool, upstream string, args json
 		args = json.RawMessage("{}")
 	}
 	c.log.Warn("waiting for approval", "tool", tool, "rule", d.Rule)
-	o := c.opts.Approver.Ask(ctx, approval.Request{
+	req := approval.Request{
 		Tool: tool, Server: upstream, Args: args, Rule: d.Rule, Reason: d.Reason,
 		Caller: cc.Caller, Task: cc.Task, Taint: taintName(cc.Taint), TaintSource: cc.TaintSource,
 		DestPinned: cc.DestPinned, Hold: cc.Hold, CallID: cc.ID,
-	})
+	}
+	var o approval.Outcome
+	var by string
+	if a, ok := c.opts.Approver.(interface {
+		AskBy(context.Context, approval.Request) (approval.Outcome, string)
+	}); ok {
+		o, by = a.AskBy(ctx, req)
+	} else {
+		o = c.opts.Approver.Ask(ctx, req)
+	}
 	if n := NoteFrom(ctx); n != nil {
-		n.Approval = o
+		n.Approval, n.ApprovalBy = o, by
 	}
 	if o == approval.Approved {
 		c.log.Info("call approved", "tool", tool, "rule", d.Rule)

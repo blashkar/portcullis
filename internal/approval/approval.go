@@ -92,7 +92,12 @@ type Broker struct {
 
 type waiting struct {
 	req      Request
-	decision chan Outcome // buffered: Decide never blocks
+	decision chan decided // buffered: Decide never blocks
+}
+
+type decided struct {
+	o  Outcome
+	by string
 }
 
 // NewBroker returns a Broker whose requests wait up to timeout (0 means
@@ -116,15 +121,22 @@ func (b *Broker) Timeout() time.Duration {
 // Ask waits until req is approved or denied, the wait times out, or ctx is
 // done. It fills in req's ID, Time and Expires.
 func (b *Broker) Ask(ctx context.Context, req Request) Outcome {
-	req.ID = rand.Text()
+	o, _ := b.AskBy(ctx, req)
+	return o
+}
+
+// AskBy is Ask that also returns who decided, as DecideBy was told; "" if
+// nobody did.
+func (b *Broker) AskBy(ctx context.Context, req Request) (Outcome, string) {
+	req.ID = rand.Text() // random: nobody can guess, or choose, the ID to decide
 	req.Time = time.Now()
 	req.Expires = req.Time.Add(b.timeout)
-	w := &waiting{req: req, decision: make(chan Outcome, 1)}
+	w := &waiting{req: req, decision: make(chan decided, 1)}
 
 	b.mu.Lock()
 	if len(b.pending) >= MaxPendingTotal || b.waitingFrom(req.Caller) >= MaxPending {
 		b.mu.Unlock()
-		return Refused
+		return Refused, ""
 	}
 	b.pending[req.ID] = w
 	b.mu.Unlock()
@@ -139,8 +151,8 @@ func (b *Broker) Ask(ctx context.Context, req Request) Outcome {
 	timer := time.NewTimer(b.timeout)
 	defer timer.Stop()
 	select {
-	case o := <-w.decision:
-		return o
+	case d := <-w.decision:
+		return d.o, d.by
 	case <-timer.C:
 	case <-ctx.Done():
 	}
@@ -150,14 +162,14 @@ func (b *Broker) Ask(ctx context.Context, req Request) Outcome {
 	delete(b.pending, req.ID)
 	b.mu.Unlock()
 	select {
-	case o := <-w.decision:
-		return o
+	case d := <-w.decision:
+		return d.o, d.by
 	default:
 	}
 	if ctx.Err() != nil {
-		return Cancelled
+		return Cancelled, ""
 	}
-	return Expired
+	return Expired, ""
 }
 
 // waitingFrom counts the requests caller has waiting. b.mu must be held.
@@ -173,6 +185,11 @@ func (b *Broker) waitingFrom(caller string) int {
 
 // Decide approves or denies a waiting request.
 func (b *Broker) Decide(id string, approve bool) error {
+	return b.DecideBy(id, approve, "")
+}
+
+// DecideBy is Decide, saying who decided.
+func (b *Broker) DecideBy(id string, approve bool, by string) error {
 	o := Denied
 	if approve {
 		o = Approved
@@ -186,7 +203,7 @@ func (b *Broker) Decide(id string, approve bool) error {
 		// The channel is buffered and only one Decide gets here, so the send
 		// doesn't block.
 		delete(b.pending, id)
-		w.decision <- o
+		w.decision <- decided{o, by}
 	}
 	b.mu.Unlock()
 	if !ok {

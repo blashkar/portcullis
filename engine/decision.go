@@ -109,7 +109,10 @@ type Would struct {
 // Approval is how a call that needed approval ended.
 type Approval struct {
 	Outcome ApprovalOutcome
-	Waited  time.Duration
+	// By is who decided, as given to Approvals.Decide; "" when nobody did
+	// (expired, cancelled or refused) or the Approver isn't Approvals.
+	By     string
+	Waited time.Duration
 }
 
 // Error is a JSON-RPC error for the caller.
@@ -186,11 +189,7 @@ type Approver interface {
 type approverAdapter struct{ a Approver }
 
 func (a approverAdapter) Ask(ctx context.Context, r approval.Request) approval.Outcome {
-	return approval.Outcome(a.a.Ask(ctx, ApprovalRequest{
-		Tool: r.Tool, Server: r.Server, Args: r.Args, Rule: r.Rule, Reason: r.Reason,
-		Caller: r.Caller, Task: r.Task, Taint: r.Taint, TaintSource: r.TaintSource,
-		DestPinned: r.DestPinned, Hold: r.Hold, CallID: r.CallID,
-	}))
+	return approval.Outcome(a.a.Ask(ctx, publicRequest(r)))
 }
 
 func (a approverAdapter) Timeout() time.Duration { return a.a.Timeout() }
