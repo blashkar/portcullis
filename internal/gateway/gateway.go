@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -57,6 +58,10 @@ type Options struct {
 	SessionID string
 	Logger    *slog.Logger
 	Recorder  Recorder // nil disables the audit log
+	// AuditRequired refuses tool calls, prompt gets and resource reads
+	// while the audit log can't be written: after a write fails, until
+	// AuditWorking is called.
+	AuditRequired bool
 	// Observer, if set, is told about every event too, such as for metrics
 	// or the dashboard, with the same payloads as the Recorder.
 	Observer Observer
@@ -92,6 +97,8 @@ type Gateway struct {
 	// exits tracks the goroutines that handle upstreams exiting, so Close
 	// can wait for them to record it.
 	exits sync.WaitGroup
+	// auditDown is set while the audit log can't be written.
+	auditDown atomic.Bool
 	// inFlight counts, per upstream, the progress tokens of requests
 	// waiting on it; progress notifications for others are dropped.
 	inFlight     map[string]map[string]int
@@ -611,6 +618,7 @@ func (g *Gateway) record(ctx context.Context, e audit.Event, d Details) {
 			return
 		}
 		g.log.Error("writing the audit log", "err", err)
+		g.AuditFailed(err)
 	}
 }
 

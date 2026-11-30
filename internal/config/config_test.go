@@ -385,3 +385,19 @@ servers:
 		t.Errorf("sandboxed and explicitly unsandboxed servers: %v", err)
 	}
 }
+
+func TestAuditOnFailure(t *testing.T) {
+	for _, v := range []string{"", "log", "block"} {
+		if _, err := Parse([]byte("servers: {fs: {command: [x]}}\naudit: {on_failure: \""+v+"\"}"), "/cfg"); err != nil {
+			t.Errorf("on_failure %q: %v", v, err)
+		}
+	}
+	for yml, want := range map[string]string{
+		"audit: {on_failure: refuse}":                "log or block",
+		"audit: {on_failure: block, disabled: true}": "disabled",
+	} {
+		if _, err := Parse([]byte("servers: {fs: {command: [x]}}\n"+yml), "/cfg"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", yml, err)
+		}
+	}
+}

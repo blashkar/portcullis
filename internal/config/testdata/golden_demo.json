@@ -12,7 +12,8 @@
     "Path": "demo.db",
     "Disabled": false,
     "MaxPayload": 0,
-    "Retention": ""
+    "Retention": "",
+    "OnFailure": ""
   },
   "Policy": {
     "Default": "",

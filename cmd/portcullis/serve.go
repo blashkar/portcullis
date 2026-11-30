@@ -106,6 +106,8 @@ func runServe(ctx context.Context, opts serveOptions) error {
 		return err
 	}
 	gwOpts := gateway.Options{Version: version, SessionID: sessionID, Logger: log, Policy: pol, Redactor: redactor}
+	// The gateway, once made: the audit queue tells it how writes go.
+	var gw *gateway.Gateway
 	if path := cfg.PinsPath(); path != "" {
 		gwOpts.Pins = pin.Open(path, cfg.NewTools())
 		log.Info("pinning tool definitions", "path", path)
@@ -152,7 +154,17 @@ func runServe(ctx context.Context, opts serveOptions) error {
 		}()
 		// Events are written in the background, off the calls' path. The
 		// queue is closed, writing what's left, before the session ends.
-		queue := audit.NewQueue(store, auditQueueSize, func(err error) { log.Error("writing the audit log", "err", err) })
+		gwOpts.AuditRequired = cfg.Audit.OnFailure == "block"
+		queue := audit.NewQueueReporting(store, auditQueueSize, func(err error) {
+			log.Error("writing the audit log", "err", err)
+			if gw != nil {
+				gw.AuditFailed(err)
+			}
+		}, func() {
+			if gw != nil {
+				gw.AuditWorking()
+			}
+		})
 		defer queue.Close()
 		if keep := cfg.Retention(); keep > 0 {
 			stop := pruneAudit(ctx, store, keep, sessionID, log)
@@ -192,7 +204,6 @@ func runServe(ctx context.Context, opts serveOptions) error {
 	}
 
 	// The metrics ask gw for its state once they're served, after it is set.
-	var gw *gateway.Gateway
 	var metricsLn net.Listener
 	var met *metrics.Metrics
 	if cfg.Metrics.Enabled {

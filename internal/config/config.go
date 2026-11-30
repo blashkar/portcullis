@@ -130,6 +130,10 @@ type Audit struct {
 	// or a Go duration ("720h"); "" means DefaultRetention, and "0" keeps
 	// them forever.
 	Retention string `yaml:"retention"`
+	// OnFailure is what happens when the audit log can't be written: "log"
+	// (the default) logs the error and lets calls go ahead; "block"
+	// refuses calls until a write succeeds again.
+	OnFailure string `yaml:"on_failure"`
 }
 
 // DefaultRetention is how long the audit log keeps events by default.
@@ -307,6 +311,15 @@ func (c *Config) validate() error {
 	}
 	if _, err := parseRetention(c.Audit.Retention); err != nil {
 		errs = append(errs, err)
+	}
+	switch c.Audit.OnFailure {
+	case "", "log":
+	case "block":
+		if c.Audit.Disabled {
+			errs = append(errs, errors.New("audit.on_failure is block, but the audit log is disabled"))
+		}
+	default:
+		errs = append(errs, fmt.Errorf("audit.on_failure must be log or block, not %q", c.Audit.OnFailure))
 	}
 	if err := c.Validate(); err != nil {
 		errs = append(errs, err)
