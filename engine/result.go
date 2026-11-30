@@ -29,13 +29,13 @@ func (e *Engine) ScreenResult(ctx context.Context, c Call, result map[string]any
 	typed, err := toTyped(result)
 	if err != nil {
 		e.log.Warn("withholding a tool result that can't be read", "tool", c.Tool, "err", err)
-		return withheldResult(), Decision{Code: CodeResultInvalid, Reason: "the result can't be read as a tool result: " + err.Error()}
+		return withheldResult(), c.echo(Decision{Code: CodeResultInvalid, Taints: true, Reason: "the result can't be read as a tool result: " + err.Error()})
 	}
 	var n core.Note
 	ctx = core.WithNote(ctx, &n)
 	e.core.RedactToolResult(ctx, typed)
 	checked := e.core.CheckToolResult(ctx, c.Tool, typed)
-	d := e.screenDecision(n)
+	d := c.echo(e.screenDecision(n))
 	if n.Withheld {
 		return withheldResult(), d
 	}
@@ -43,7 +43,7 @@ func (e *Engine) ScreenResult(ctx context.Context, c Call, result map[string]any
 	out := map[string]any{}
 	content, err := toGeneric(checked.Content)
 	if err != nil {
-		return withheldResult(), Decision{Code: CodeResultInvalid, Reason: "the checked content can't be encoded"}
+		return withheldResult(), c.echo(Decision{Code: CodeResultInvalid, Taints: true, Reason: "the checked content can't be encoded"})
 	}
 	if content == nil {
 		content = []any{}
@@ -71,7 +71,7 @@ func (e *Engine) ScreenError(ctx context.Context, c Call, message string) (strin
 	var n core.Note
 	ctx = core.WithNote(ctx, &n)
 	err := e.core.CheckError(ctx, c.Tool, errors.New(message))
-	d := e.screenDecision(n)
+	d := c.echo(e.screenDecision(n))
 	var rpc *jsonrpc.Error
 	if errors.As(err, &rpc) {
 		return rpc.Message, d
@@ -80,7 +80,7 @@ func (e *Engine) ScreenError(ctx context.Context, c Call, message string) (strin
 }
 
 func (e *Engine) screenDecision(n core.Note) Decision {
-	d := Decision{Allowed: !n.Withheld, AuditWithheld: n.WithheldText}
+	d := Decision{Allowed: !n.Withheld, AuditWithheld: n.WithheldText, Taints: n.Injection != ""}
 	if len(n.Redacted) > 0 {
 		d.Findings = append(d.Findings, "redacted: "+n.Redacted.String())
 	}
@@ -156,4 +156,10 @@ func dropMeta(v any) any {
 		}
 	}
 	return v
+}
+
+// echo fills in the Call's caller, task and ID.
+func (c Call) echo(d Decision) Decision {
+	d.Caller, d.Task, d.CallID = c.Caller, c.Task, c.ID
+	return d
 }

@@ -59,14 +59,29 @@ func (c *Core) CheckCall(ctx context.Context, tool, server string, raw json.RawM
 	if err != nil {
 		return nil, invalidParams(err)
 	}
-	return forward, c.decide(ctx, tool, server, args, forward)
+	return forward, c.decide(ctx, tool, server, args, forward, CallContext{})
+}
+
+// CallContext is what a host says about a call. The zero value says
+// nothing: the call counts as tainted, and nothing forces a hold.
+type CallContext struct {
+	Caller, Task string
+	Taint        policy.Taint
+	TaintSource  string
+	DestPinned   map[string]bool
+	// Hold asks for a person's approval, with this reason, whatever the
+	// policy says. It never skips the policy: a call the policy blocks
+	// stays blocked.
+	Hold string
+	ID   string // the host's ID for the call, shown with its approval
 }
 
 // CheckArgs is CheckCall for arguments already decoded, as with
-// json.Decoder.UseNumber. args isn't changed or kept; nil means none.
-func (c *Core) CheckArgs(ctx context.Context, tool, server string, args map[string]any) (json.RawMessage, error) {
+// json.Decoder.UseNumber, with what the host says about the call. args
+// isn't changed or kept; nil means none.
+func (c *Core) CheckArgs(ctx context.Context, tool, server string, args map[string]any, cc CallContext) (json.RawMessage, error) {
 	if args == nil {
-		return nil, c.decide(ctx, tool, server, map[string]any{}, nil)
+		return nil, c.decide(ctx, tool, server, map[string]any{}, nil, cc)
 	}
 	forward, err := encodeArgs(CopyValue(args).(map[string]any))
 	if err != nil {
@@ -77,18 +92,33 @@ func (c *Core) CheckArgs(ctx context.Context, tool, server string, args map[stri
 	if err != nil {
 		return nil, invalidParams(err)
 	}
-	return forward, c.decide(ctx, tool, server, checked, forward)
+	return forward, c.decide(ctx, tool, server, checked, forward, cc)
 }
 
-func (c *Core) decide(ctx context.Context, tool, server string, args map[string]any, forward json.RawMessage) error {
-	if c.opts.Policy == nil {
+// HoldRule is the rule named in a decision to hold a call because the host
+// asked for it.
+const HoldRule = "hold"
+
+func (c *Core) decide(ctx context.Context, tool, server string, args map[string]any, forward json.RawMessage, cc CallContext) error {
+	if c.opts.Policy == nil && cc.Hold == "" {
 		return nil
 	}
-	d := c.opts.Policy.Check(policy.Call{Tool: tool, Server: server, Args: args})
+	d := policy.Decision{Action: policy.Allow}
+	if c.opts.Policy != nil {
+		d = c.opts.Policy.Check(policy.Call{
+			Tool: tool, Server: server, Args: args,
+			Caller: cc.Caller, Task: cc.Task, Taint: cc.Taint, TaintSource: cc.TaintSource, DestPinned: cc.DestPinned,
+		})
+	}
+	// A hold the host asks for only adds to the policy: an allowed call
+	// waits for approval, and a blocked one stays blocked.
+	if cc.Hold != "" && d.Action == policy.Allow {
+		d = policy.Decision{Action: policy.RequireApproval, Rule: HoldRule, Reason: cc.Hold, Would: d.Would}
+	}
 	c.noteDecision(ctx, tool, d)
 	switch {
 	case c.needsApproval(d):
-		return c.askApproval(ctx, tool, server, forward, d)
+		return c.askApproval(ctx, tool, server, forward, d, cc)
 	case d.Blocked():
 		return blockedError(tool, d)
 	}
