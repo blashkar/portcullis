@@ -87,6 +87,7 @@ func (k *Core) CheckResource(ctx context.Context, uri string, res *mcp.ReadResou
 			texts = append(texts, t)
 		}
 	}
+	texts = append(texts, StructuredStrings(res.Meta)...)
 	v := d.Check(ctx, strings.Join(texts, "\n"))
 	k.noteInjection(ctx, uri, v)
 	if v.Injection && k.opts.Inject.Action == InjectBlock {
@@ -156,6 +157,7 @@ func (k *Core) CheckPrompt(ctx context.Context, name string, res *mcp.GetPromptR
 			}
 		}
 	}
+	texts = append(texts, StructuredStrings(res.Meta)...)
 	v := inject.CheckPrompt(strings.Join(texts, "\n"))
 	k.noteInjection(ctx, name, v)
 	if !v.Injection {
@@ -202,23 +204,44 @@ func (e *WithheldError) Error() string {
 	return strings.Replace(InjectWithheld, "tool result", e.What, 1)
 }
 
-// contentText is the text the model may read in one piece of content.
+// contentText is the text the model may read in one piece of content, and
+// the strings in its _meta, which a client may show too.
 func contentText(c mcp.Content) string {
-	switch c := c.(type) {
-	case *mcp.TextContent:
-		return c.Text
-	case *mcp.EmbeddedResource:
-		return resourceText(c.Resource)
-	case *mcp.ResourceLink:
-		var parts []string
-		for _, s := range []string{c.Name, c.Title, c.Description, c.URI} {
+	var parts []string
+	add := func(ss ...string) {
+		for _, s := range ss {
 			if s != "" {
 				parts = append(parts, s)
 			}
 		}
-		return strings.Join(parts, "\n")
 	}
-	return ""
+	switch c := c.(type) {
+	case *mcp.TextContent:
+		add(c.Text)
+		add(StructuredStrings(c.Meta)...)
+	case *mcp.ImageContent:
+		add(StructuredStrings(c.Meta)...)
+	case *mcp.AudioContent:
+		add(StructuredStrings(c.Meta)...)
+	case *mcp.EmbeddedResource:
+		add(resourceText(c.Resource))
+		add(StructuredStrings(c.Meta)...)
+	case *mcp.ResourceLink:
+		add(c.Name, c.Title, c.Description, c.URI)
+		add(StructuredStrings(c.Meta)...)
+	case *mcp.ToolUseContent: //nolint:staticcheck // deprecated, but servers can still send it
+		// Meant for sampling, but a tool result can carry it too.
+		add(c.Name)
+		add(StructuredStrings(c.Input)...)
+		add(StructuredStrings(c.Meta)...)
+	case *mcp.ToolResultContent: //nolint:staticcheck // deprecated, but servers can still send it
+		for _, x := range c.Content {
+			add(contentText(x))
+		}
+		add(StructuredStrings(c.StructuredContent)...)
+		add(StructuredStrings(c.Meta)...)
+	}
+	return strings.Join(parts, "\n")
 }
 
 // resourceText is a resource's text, and its blob if that is text too: a
@@ -227,14 +250,12 @@ func resourceText(r *mcp.ResourceContents) string {
 	if r == nil {
 		return ""
 	}
-	b, ok := blobText(r.Blob)
-	switch {
-	case !ok || b == "":
-		return r.Text
-	case r.Text == "":
-		return b
+	parts := []string{r.Text}
+	if b, ok := blobText(r.Blob); ok {
+		parts = append(parts, b)
 	}
-	return r.Text + "\n" + b
+	parts = append(parts, StructuredStrings(r.Meta)...)
+	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), "\n")
 }
 
 // blobText returns a blob as a string if it is UTF-8 text. Images, audio
@@ -261,7 +282,9 @@ func ResultText(res *mcp.CallToolResult) string {
 	// the patterns' reach. Only exact repeats are skipped: searching the
 	// text for every string would let a server make each check scan a
 	// large text.
-	if res.StructuredContent != nil {
+	// The result's _meta, which a client may show too, is checked the same
+	// way.
+	if res.StructuredContent != nil || len(res.Meta) > 0 {
 		seen := map[string]bool{}
 		for _, p := range parts {
 			seen[p] = true
@@ -269,7 +292,7 @@ func ResultText(res *mcp.CallToolResult) string {
 				seen[strings.TrimSuffix(line, "\n")] = true
 			}
 		}
-		for _, s := range StructuredStrings(res.StructuredContent) {
+		for _, s := range append(StructuredStrings(res.StructuredContent), StructuredStrings(res.Meta)...) {
 			if s != "" && !seen[s] {
 				seen[s] = true
 				parts = append(parts, s)
@@ -282,7 +305,12 @@ func ResultText(res *mcp.CallToolResult) string {
 // StructuredStrings returns the strings in a structured result, keys
 // included, since the model reads those too. Keys come in sorted order.
 func StructuredStrings(v any) []string {
+	if m, ok := v.(mcp.Meta); ok {
+		v = map[string]any(m)
+	}
 	switch v.(type) {
+	case nil:
+		return nil
 	case map[string]any, []any, string:
 	default:
 		// A typed value: look at it as the client will, as JSON.
@@ -336,15 +364,42 @@ func (k *Core) redactContent(content []mcp.Content, counts redact.Counts) {
 		switch c := c.(type) {
 		case *mcp.TextContent:
 			c.Text = k.redactString(c.Text, counts)
+			c.Meta = k.redactMeta(c.Meta, counts)
+		case *mcp.ImageContent:
+			c.Meta = k.redactMeta(c.Meta, counts)
+		case *mcp.AudioContent:
+			c.Meta = k.redactMeta(c.Meta, counts)
 		case *mcp.EmbeddedResource:
 			k.redactResourceContents(c.Resource, counts)
+			c.Meta = k.redactMeta(c.Meta, counts)
 		case *mcp.ResourceLink:
 			c.URI = k.redactString(c.URI, counts)
 			c.Name = k.redactString(c.Name, counts)
 			c.Title = k.redactString(c.Title, counts)
 			c.Description = k.redactString(c.Description, counts)
+			c.Meta = k.redactMeta(c.Meta, counts)
+		case *mcp.ToolUseContent: //nolint:staticcheck // deprecated, but servers can still send it
+			c.Name = k.redactString(c.Name, counts)
+			if c.Input != nil {
+				c.Input = k.opts.Redactor.Value(c.Input, counts).(map[string]any)
+			}
+			c.Meta = k.redactMeta(c.Meta, counts)
+		case *mcp.ToolResultContent: //nolint:staticcheck // deprecated, but servers can still send it
+			k.redactContent(c.Content, counts)
+			if c.StructuredContent != nil {
+				c.StructuredContent = k.opts.Redactor.Value(c.StructuredContent, counts)
+			}
+			c.Meta = k.redactMeta(c.Meta, counts)
 		}
 	}
+}
+
+// redactMeta redacts secrets in a _meta, which a client may show.
+func (k *Core) redactMeta(m mcp.Meta, counts redact.Counts) mcp.Meta {
+	if len(m) == 0 {
+		return m
+	}
+	return mcp.Meta(k.opts.Redactor.Value(map[string]any(m), counts).(map[string]any))
 }
 
 // redactResourceContents redacts a resource's text, and its blob if that
@@ -354,6 +409,7 @@ func (k *Core) redactResourceContents(r *mcp.ResourceContents, counts redact.Cou
 		return
 	}
 	r.Text = k.redactString(r.Text, counts)
+	r.Meta = k.redactMeta(r.Meta, counts)
 	if b, ok := blobText(r.Blob); ok {
 		if out := k.redactString(b, counts); out != b {
 			r.Blob = []byte(out)
@@ -377,6 +433,7 @@ func (k *Core) RedactToolResult(ctx context.Context, res *mcp.CallToolResult) {
 	if res.StructuredContent != nil {
 		res.StructuredContent = k.opts.Redactor.Value(res.StructuredContent, counts)
 	}
+	res.Meta = k.redactMeta(res.Meta, counts)
 	k.noteRedactions(ctx, counts)
 }
 
@@ -389,6 +446,7 @@ func (k *Core) RedactResource(ctx context.Context, res *mcp.ReadResourceResult) 
 	for _, c := range res.Contents {
 		k.redactResourceContents(c, counts)
 	}
+	res.Meta = k.redactMeta(res.Meta, counts)
 	k.noteRedactions(ctx, counts)
 }
 
@@ -403,6 +461,7 @@ func (k *Core) RedactPrompt(ctx context.Context, res *mcp.GetPromptResult) {
 			k.redactContent([]mcp.Content{m.Content}, counts)
 		}
 	}
+	res.Meta = k.redactMeta(res.Meta, counts)
 	k.noteRedactions(ctx, counts)
 }
 
