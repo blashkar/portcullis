@@ -109,6 +109,11 @@ func KindOf(key string) string {
 // schema numbers as float64 (as encoding/json decodes them). Pin files
 // store hashes made this way; a change to any of it must come with a new
 // name and a migration, or every approved definition reads as changed.
+//
+// A known property of v1: schema numbers go through float64, so integers
+// past 2^53 that differ only beyond float64's precision, such as
+// 9007199254740993 and 9007199254740992, hash the same. A v2 would keep
+// numbers exact.
 const HashFormat = "sha256-json-v1"
 
 // Hash returns a hash of the definition. JSON objects are encoded with
