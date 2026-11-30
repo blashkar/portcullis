@@ -153,17 +153,22 @@ func (g *Gateway) guard(next mcp.MethodHandler) mcp.MethodHandler {
 			}
 		}
 		if reason := g.heldReason(key); key != "" && reason != "" {
-			if n := core.NoteFrom(ctx); n != nil {
-				n.Held = reason
-			}
-			data, _ := json.Marshal(map[string]string{"reason": reason})
-			return nil, &jsonrpc.Error{
-				Code:    CodeToolHeld,
-				Message: fmt.Sprintf("portcullis: %s is held back: %s", key, reason),
-				Data:    data,
-			}
+			return nil, refuseHeld(ctx, key, reason)
 		}
 		return next(ctx, method, req)
+	}
+}
+
+// refuseHeld is the error for a call to something held back.
+func refuseHeld(ctx context.Context, key, reason string) error {
+	if n := core.NoteFrom(ctx); n != nil {
+		n.Held = reason
+	}
+	data, _ := json.Marshal(map[string]string{"reason": reason})
+	return &jsonrpc.Error{
+		Code:    CodeToolHeld,
+		Message: fmt.Sprintf("portcullis: %s is held back: %s", key, reason),
+		Data:    data,
 	}
 }
 

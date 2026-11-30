@@ -7,6 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/blashkar/portcullis/internal/config"
 	"github.com/blashkar/portcullis/internal/core"
 	"github.com/blashkar/portcullis/internal/pin"
 	"github.com/blashkar/portcullis/internal/scan"
@@ -28,12 +29,14 @@ type DefinitionResult struct {
 
 // CheckDefinitions pins and scans the tools a server lists, each as
 // decoded JSON (an MCP Tool), and says which to offer. Call it on every
-// listing. Whether this is the server's first run, whose tools are pinned
+// listing: it remembers the latest one, and CheckCall refuses the tools it
+// didn't offer. Whether this is the server's first run, whose tools are pinned
 // when pins.new_tools is hold-after-first, is decided by the pin file the
 // first time CheckDefinitions sees the server; every later call is not a
 // first run. Results come in the order the tools were given.
 func (e *Engine) CheckDefinitions(_ context.Context, server string, tools []map[string]any) []DefinitionResult {
 	out := make([]DefinitionResult, len(tools))
+	defer func() { e.recordListing(server, out) }()
 	offered := map[string]core.Offering{}
 	typed := map[string]*mcp.Tool{}
 	index := map[string]int{}
@@ -46,6 +49,13 @@ func (e *Engine) CheckDefinitions(_ context.Context, server string, tools []map[
 			listed[name]++
 		}
 	}
+	if !config.ValidServerName(server) {
+		for i, raw := range tools {
+			name, _ := raw["name"].(string)
+			out[i] = DefinitionResult{Name: name, Code: CodeDefinitionInvalid, Reason: "the server's name isn't valid: use lowercase letters, digits and single hyphens"}
+		}
+		return out
+	}
 	for i, raw := range tools {
 		t, err := toTool(raw)
 		if err == nil && !validObjectSchema(t.InputSchema) {
@@ -56,15 +66,21 @@ func (e *Engine) CheckDefinitions(_ context.Context, server string, tools []map[
 			out[i] = DefinitionResult{Name: name, Code: CodeDefinitionInvalid, Reason: "the definition can't be read as a tool: " + err.Error()}
 			continue
 		}
+		name := t.Name
+		// Pinned and scanned under <server>__<tool>, as serve does, so two
+		// servers' tools of the same name are kept apart.
+		keyed := *t
+		keyed.Name = server + config.Separator + t.Name
+		t = &keyed
 		def := pin.FromTool(t)
 		key := def.Key()
-		if listed[t.Name] > 1 {
-			out[i] = DefinitionResult{Name: t.Name, Code: CodeDefinitionInvalid, Reason: "the server listed this name more than once"}
+		if listed[name] > 1 {
+			out[i] = DefinitionResult{Name: name, Code: CodeDefinitionInvalid, Reason: "the server listed this name more than once"}
 			continue
 		}
-		names = append(names, t.Name)
+		names = append(names, name, t.Name)
 		index[key], typed[key] = i, t
-		out[i] = DefinitionResult{Name: t.Name, Definition: string(mustJSON(def))}
+		out[i] = DefinitionResult{Name: name, Definition: string(mustJSON(def))}
 		offered[key] = core.Offering{Def: def}
 	}
 	others := e.setNames(server, names)
