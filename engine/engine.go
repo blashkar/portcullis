@@ -282,6 +282,9 @@ const (
 // that came from a tool, agent:<name> for data from an agent.
 var TaintSourceFormat = regexp.MustCompile(`^(tool|agent):[a-z0-9_-]{1,64}$`)
 
+// maxDestPinned caps the arguments Call.DestPinned names.
+const maxDestPinned = 256
+
 var argName = regexp.MustCompile(`^[a-zA-Z0-9_]{1,64}$`)
 
 // validate checks what the host says about a call.
@@ -304,6 +307,9 @@ func (c Call) validate() error {
 	}
 	if c.Taint == TaintTainted && c.TaintSource == "" {
 		return errors.New("a tainted call needs a TaintSource")
+	}
+	if len(c.DestPinned) > maxDestPinned {
+		return fmt.Errorf("DestPinned has more than %d arguments", maxDestPinned)
 	}
 	for name := range c.DestPinned {
 		if !argName.MatchString(name) {

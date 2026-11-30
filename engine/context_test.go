@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -26,6 +27,7 @@ func TestCallContextIsValidated(t *testing.T) {
 		"tainted without a source":   {Taint: TaintTainted},
 		"bad DestPinned name":        {DestPinned: map[string]bool{"to.address": true}},
 		"unknown Taint":              {Taint: 7},
+		"too many DestPinned":        {DestPinned: manyArgs(257)},
 		"source on an unknown taint": {TaintSource: "tool:Fetch"},
 	}
 	for name, c := range bad {
@@ -206,4 +208,12 @@ func TestCallersAreIsolated(t *testing.T) {
 	if d := <-done; !d.Allowed || d.Caller != "a" || d.CallID != "same" || d.Code != CodeApprovalApproved {
 		t.Errorf("A's held call: %+v", d)
 	}
+}
+
+func manyArgs(n int) map[string]bool {
+	m := map[string]bool{}
+	for i := range n {
+		m[fmt.Sprint("a", i)] = true
+	}
+	return m
 }

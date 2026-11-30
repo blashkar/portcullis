@@ -60,6 +60,10 @@ func (ls *limiters) allow(c Call, now time.Time) bool {
 		// task name to share, or use up, its budget.
 		key = c.Caller + "\x00" + c.Task
 	}
+	// The event is recorded under ls.mu, so a sweep can't drop the limiter
+	// between finding it and counting the call.
+	ls.mu.Lock()
+	defer ls.mu.Unlock()
 	l, ok := ls.get(key, now)
 	if !ok {
 		return false
@@ -67,10 +71,9 @@ func (ls *limiters) allow(c Call, now time.Time) bool {
 	return l.allow(now)
 }
 
-// get returns the limiter for key, making one if there's room.
+// get returns the limiter for key, making one if there's room. ls.mu must
+// be held.
 func (ls *limiters) get(key string, now time.Time) (*limiter, bool) {
-	ls.mu.Lock()
-	defer ls.mu.Unlock()
 	if l, ok := ls.m[key]; ok {
 		return l, true
 	}
