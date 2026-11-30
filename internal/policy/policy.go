@@ -73,6 +73,10 @@ type RuleSpec struct {
 	// RateLimit, such as "30/min", allows that many matching calls in any
 	// such window. A rule has an action or a rate limit, not both.
 	RateLimit string `yaml:"rate_limit"`
+	// Per is whom a rate limit counts for: "global" (the default) counts
+	// every call together, "caller" each caller's calls apart, and "task"
+	// each task's.
+	Per string `yaml:"per"`
 	// Reason is told to the client when the rule blocks a call.
 	Reason string `yaml:"reason"`
 	// LogOnly reports what the rule would do without doing it.
@@ -104,7 +108,24 @@ type Call struct {
 	// Time is when the call was made, for rate limits; zero means now.
 	// Replaying recorded calls sets it, oldest first.
 	Time time.Time
+
+	// What the host says about the call; the zero values mean it said
+	// nothing. A call the host hasn't called clean counts as tainted.
+	Caller, Task string
+	Taint        Taint
+	TaintSource  string
+	DestPinned   map[string]bool // per top-level argument
 }
+
+// Taint is what the host says about the data a call carries.
+type Taint int
+
+// Taints.
+const (
+	TaintUnknown Taint = iota // nobody said: counts as tainted
+	TaintClean
+	TaintTainted
+)
 
 // Decision is the outcome of checking a call.
 type Decision struct {
@@ -144,7 +165,7 @@ type rule struct {
 	tools   glob.Patterns
 	when    cel.Program // nil: always
 	action  Action
-	limit   *limiter
+	limit   *limiters
 	reason  string
 	logOnly bool
 }
@@ -214,7 +235,14 @@ func compileRule(env *cel.Env, rs RuleSpec, i int) (*rule, error) {
 		if err != nil {
 			return fail("%v", err)
 		}
-		r.limit = l
+		switch rs.Per {
+		case "", PerGlobal, PerCaller, PerTask:
+		default:
+			return fail("per must be global, caller or task, not %q", rs.Per)
+		}
+		r.limit = newLimiters(l, rs.Per)
+	case rs.Per != "":
+		return fail("per goes with a rate_limit")
 	case rs.Action == "":
 		return fail("no action or rate_limit")
 	case rs.Action != Allow && rs.Action != Deny && rs.Action != RequireApproval:
@@ -294,7 +322,16 @@ func (r *rule) decide(c Call) (Decision, bool) {
 		return Decision{}, false
 	}
 	if r.when != nil {
-		out, _, err := r.when.Eval(map[string]any{"tool": c.Tool, "server": c.Server, "args": c.Args})
+		pinned := c.DestPinned
+		if pinned == nil {
+			pinned = map[string]bool{}
+		}
+		out, _, err := r.when.Eval(map[string]any{
+			"tool": c.Tool, "server": c.Server, "args": c.Args,
+			"caller": c.Caller, "task": c.Task,
+			"tainted": c.Taint != TaintClean, "taint_known": c.Taint != TaintUnknown, "taint_source": c.TaintSource,
+			"dest_pinned": pinned,
+		})
 		if err != nil {
 			return Decision{Action: Deny, Rule: r.name, Reason: "checking the rule failed: " + err.Error()}, true
 		}
@@ -307,7 +344,7 @@ func (r *rule) decide(c Call) (Decision, bool) {
 		if now.IsZero() {
 			now = time.Now()
 		}
-		if r.limit.allow(now) {
+		if r.limit.allow(c, now) {
 			return Decision{}, false
 		}
 		return Decision{Action: Deny, Rule: r.name, Reason: "rate limit of " + r.limit.String() + " exceeded", RateLimited: true}, true

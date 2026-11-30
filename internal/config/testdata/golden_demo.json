@@ -27,6 +27,7 @@
         "When": "args.command.matches(\"(curl|wget)[^|]*[|][ ]*(ba)?sh\")",
         "Action": "deny",
         "RateLimit": "",
+        "Per": "",
         "Reason": "piping a download into a shell runs code nobody reviewed",
         "LogOnly": false
       },
@@ -38,6 +39,7 @@
         "When": "",
         "Action": "require_approval",
         "RateLimit": "",
+        "Per": "",
         "Reason": "commands can change anything the server can reach",
         "LogOnly": false
       }

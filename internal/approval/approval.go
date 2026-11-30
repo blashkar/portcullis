@@ -26,6 +26,15 @@ type Request struct {
 	Args    json.RawMessage // exactly what will be sent if it's approved
 	Rule    string          // the policy rule that asked for approval
 	Reason  string          // the rule's reason, if it has one
+
+	// What the host said about the call, if anything.
+	Caller      string
+	Task        string
+	Taint       string          // tainted, clean, or "" if nobody said
+	TaintSource string          // what tainted it, such as tool:fetch
+	DestPinned  map[string]bool // per top-level argument: a pinned destination
+	Hold        string          // why the host asked for approval itself
+	CallID      string          // the host's ID for the call; not the request's ID
 }
 
 // Outcome is how a request ended.
@@ -59,9 +68,14 @@ func (o Outcome) String() string {
 // DefaultTimeout is how long a call waits for a decision by default.
 const DefaultTimeout = 2 * time.Minute
 
-// MaxPending caps the calls waiting at once. More are refused, so a client
-// stuck in a loop can't pile up calls and memory.
+// MaxPending caps the calls one caller can have waiting at once. More are
+// refused, so a client stuck in a loop can't pile up calls and memory, or
+// crowd out another caller's.
 const MaxPending = 32
+
+// MaxPendingTotal caps the calls waiting from every caller together, as a
+// bound on memory.
+const MaxPendingTotal = 1024
 
 // ErrNotWaiting means the request was already decided, expired, or never
 // existed.
@@ -108,7 +122,7 @@ func (b *Broker) Ask(ctx context.Context, req Request) Outcome {
 	w := &waiting{req: req, decision: make(chan Outcome, 1)}
 
 	b.mu.Lock()
-	if len(b.pending) >= MaxPending {
+	if len(b.pending) >= MaxPendingTotal || b.waitingFrom(req.Caller) >= MaxPending {
 		b.mu.Unlock()
 		return Refused
 	}
@@ -144,6 +158,17 @@ func (b *Broker) Ask(ctx context.Context, req Request) Outcome {
 		return Cancelled
 	}
 	return Expired
+}
+
+// waitingFrom counts the requests caller has waiting. b.mu must be held.
+func (b *Broker) waitingFrom(caller string) int {
+	n := 0
+	for _, w := range b.pending {
+		if w.req.Caller == caller {
+			n++
+		}
+	}
+	return n
 }
 
 // Decide approves or denies a waiting request.

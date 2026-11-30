@@ -171,3 +171,41 @@ func TestDecisionJustBeforeTimeout(t *testing.T) {
 		t.Fatalf("Decide: %v; Ask returned %v", err, o)
 	}
 }
+
+// One caller filling its queue doesn't refuse another's requests.
+func TestPendingIsCappedPerCaller(t *testing.T) {
+	b := NewBroker(time.Minute, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	outcomes := make(chan Outcome, MaxPending+2)
+	for range MaxPending {
+		go func() { outcomes <- b.Ask(ctx, Request{Tool: "x", Caller: "a"}) }()
+	}
+	waitFor(t, func() bool { return len(b.Pending()) == MaxPending })
+	if o := b.Ask(ctx, Request{Tool: "x", Caller: "a"}); o != Refused {
+		t.Errorf("A's request past its cap: %v", o)
+	}
+	go func() { outcomes <- b.Ask(ctx, Request{Tool: "x", Caller: "b"}) }()
+	waitFor(t, func() bool { return len(b.Pending()) == MaxPending+1 })
+	for _, r := range b.Pending() {
+		if r.Caller == "b" {
+			if err := b.Decide(r.ID, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if o := <-outcomes; o != Approved {
+		t.Errorf("B's request: %v", o)
+	}
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}

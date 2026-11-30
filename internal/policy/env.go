@@ -18,6 +18,15 @@ import (
 //	tool    string            the tool's name as the client sees it (fs__read_file)
 //	server  string            the server the call goes to (fs)
 //	args    map(string, dyn)  the call's arguments
+//	caller       string             who is calling, if the host says ("" if not)
+//	task         string             the task the call is for, if the host says
+//	tainted      bool               the call carries untrusted data; true
+//	                                unless the host said it is clean
+//	taint_known  bool               whether the host said either way
+//	taint_source string             what tainted it, such as "tool:fetch"
+//	dest_pinned  map(string, bool)  per top-level argument, whether its value
+//	                                is a pinned destination; a missing
+//	                                argument means it isn't
 //
 // Besides CEL's standard library and its string extensions, conditions can
 // use:
@@ -33,6 +42,12 @@ func newEnv() (*cel.Env, error) {
 		cel.Variable("tool", cel.StringType),
 		cel.Variable("server", cel.StringType),
 		cel.Variable("args", cel.MapType(cel.StringType, cel.DynType)),
+		cel.Variable("caller", cel.StringType),
+		cel.Variable("task", cel.StringType),
+		cel.Variable("tainted", cel.BoolType),
+		cel.Variable("taint_known", cel.BoolType),
+		cel.Variable("taint_source", cel.StringType),
+		cel.Variable("dest_pinned", cel.MapType(cel.StringType, cel.BoolType)),
 		cel.OptionalTypes(),
 		ext.Strings(),
 		cel.Function("under",

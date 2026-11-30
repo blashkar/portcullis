@@ -41,6 +41,7 @@
         "When": "",
         "Action": "",
         "RateLimit": "120/min",
+        "Per": "",
         "Reason": "",
         "LogOnly": false
       },
@@ -52,6 +53,7 @@
         "When": "values(args, [\"path\", \"paths\", \"source\", \"destination\"]).exists(p, !under(p, \"/workspace\"))",
         "Action": "deny",
         "RateLimit": "",
+        "Per": "",
         "Reason": "the filesystem tools only work under /workspace",
         "LogOnly": false
       },
@@ -64,6 +66,7 @@
         "When": "",
         "Action": "deny",
         "RateLimit": "",
+        "Per": "",
         "Reason": "",
         "LogOnly": false
       },
@@ -75,6 +78,7 @@
         "When": "",
         "Action": "require_approval",
         "RateLimit": "",
+        "Per": "",
         "Reason": "",
         "LogOnly": false
       },
@@ -86,6 +90,7 @@
         "When": "",
         "Action": "deny",
         "RateLimit": "",
+        "Per": "",
         "Reason": "environment variables can hold secrets",
         "LogOnly": false
       },
@@ -99,6 +104,7 @@
         "When": "",
         "Action": "deny",
         "RateLimit": "",
+        "Per": "",
         "Reason": "",
         "LogOnly": true
       }

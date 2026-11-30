@@ -29,12 +29,16 @@ type Approver interface {
 
 // askApproval holds a call the policy wants approved until a person decides.
 // It returns nil if the call may go ahead.
-func (c *Core) askApproval(ctx context.Context, tool, upstream string, args json.RawMessage, d policy.Decision) error {
+func (c *Core) askApproval(ctx context.Context, tool, upstream string, args json.RawMessage, d policy.Decision, cc CallContext) error {
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
 	c.log.Warn("waiting for approval", "tool", tool, "rule", d.Rule)
-	o := c.opts.Approver.Ask(ctx, approval.Request{Tool: tool, Server: upstream, Args: args, Rule: d.Rule, Reason: d.Reason})
+	o := c.opts.Approver.Ask(ctx, approval.Request{
+		Tool: tool, Server: upstream, Args: args, Rule: d.Rule, Reason: d.Reason,
+		Caller: cc.Caller, Task: cc.Task, Taint: taintName(cc.Taint), TaintSource: cc.TaintSource,
+		DestPinned: cc.DestPinned, Hold: cc.Hold, CallID: cc.ID,
+	})
 	if n := NoteFrom(ctx); n != nil {
 		n.Approval = o
 	}
@@ -199,4 +203,15 @@ func (c *Core) noteDecision(ctx context.Context, tool string, d policy.Decision)
 // needsApproval reports whether a call waits for a person's decision.
 func (c *Core) needsApproval(d policy.Decision) bool {
 	return d.Action == policy.RequireApproval && !d.RateLimited && c.opts.Approver != nil
+}
+
+// taintName names a taint for people; "" if nobody said.
+func taintName(t policy.Taint) string {
+	switch t {
+	case policy.TaintClean:
+		return "clean"
+	case policy.TaintTainted:
+		return "tainted"
+	}
+	return ""
 }

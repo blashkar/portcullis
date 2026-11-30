@@ -28,6 +28,7 @@ const (
 	CodeApprovalRefused     Code = "policy.approval_refused"
 	CodeApprovalUnavailable Code = "policy.approval_unavailable" // a rule needs approval and there's no Approver
 	CodeInvalidArgs         Code = "json.invalid_args"
+	CodeInvalidContext      Code = "call.invalid_context" // the Call's context isn't valid: refused
 
 	CodeResultClean    Code = "result.clean"
 	CodeResultRedacted Code = "result.redacted"
@@ -51,7 +52,7 @@ const (
 func Codes() []Code {
 	return []Code{
 		CodeAllow, CodeDeny, CodeRateLimit, CodeApprovalApproved, CodeApprovalDenied, CodeApprovalExpired,
-		CodeApprovalCancelled, CodeApprovalRefused, CodeApprovalUnavailable, CodeInvalidArgs,
+		CodeApprovalCancelled, CodeApprovalRefused, CodeApprovalUnavailable, CodeInvalidArgs, CodeInvalidContext,
 		CodeResultClean, CodeResultRedacted, CodeResultInvalid, CodeInjectBlocked, CodeInjectWarned, CodeInjectLogged,
 		CodeDefinitionApproved, CodeDefinitionPinned, CodeDefinitionNewHeld, CodeRugPullHold, CodePoisonedHold,
 		CodeFlagged, CodeDefinitionInvalid, CodeDefinitionUnchecked, CodePinReloadFailed,
@@ -85,6 +86,13 @@ type Decision struct {
 	Approval *Approval
 	// Error is what the caller gets instead when a call isn't allowed.
 	Error *Error
+	// Caller, Task and CallID echo the Call's.
+	Caller, Task, CallID string
+	// Taints is true when ScreenResult or ScreenError found a prompt
+	// injection or something suspicious, whatever inject.action is: the
+	// host should treat what follows as tainted. The engine never says
+	// data is clean.
+	Taints bool
 	// AuditWithheld is the original that was withheld as an injection,
 	// redacted, for the host's audit log. It may hold instructions aimed
 	// at a model: never forward it, or show it to one.
@@ -123,10 +131,12 @@ func rpcError(err error) *Error {
 }
 
 // CodePolicyBlocked is the JSON-RPC error code for a call the policy
-// stopped, and CodeToolHeld for a call to a held tool.
+// stopped, CodeToolHeld for a call to a held tool, and CodeInvalidRequest
+// for a call whose context isn't valid.
 const (
-	CodePolicyBlocked = core.CodePolicyBlocked
-	CodeToolHeld      = core.CodeToolHeld
+	CodePolicyBlocked  = core.CodePolicyBlocked
+	CodeToolHeld       = core.CodeToolHeld
+	CodeInvalidRequest = jsonrpc.CodeInvalidRequest
 )
 
 // ApprovalOutcome is how a request for approval ended.
@@ -148,13 +158,22 @@ var approvalCodes = map[ApprovalOutcome]Code{
 	Cancelled: CodeApprovalCancelled, Refused: CodeApprovalRefused,
 }
 
-// ApprovalRequest is a call waiting for a person's decision.
+// ApprovalRequest is a call waiting for a person's decision. Show the
+// person all of it; none of it is the agent's own explanation.
 type ApprovalRequest struct {
 	Tool   string
 	Server string
 	Args   json.RawMessage // exactly what will be sent if it's approved
-	Rule   string          // the rule that asked for approval
+	Rule   string          // the rule that asked for approval; "hold" when the host did
 	Reason string          // the rule's reason, if it has one
+
+	Caller      string
+	Task        string
+	Taint       string          // tainted, clean, or "" if nobody said
+	TaintSource string          // such as tool:fetch
+	DestPinned  map[string]bool // per top-level argument
+	Hold        string          // why the host asked for approval
+	CallID      string          // the host's ID for the call
 }
 
 // Approver asks a person whether a call may go ahead. Ask must return when
@@ -167,7 +186,11 @@ type Approver interface {
 type approverAdapter struct{ a Approver }
 
 func (a approverAdapter) Ask(ctx context.Context, r approval.Request) approval.Outcome {
-	return approval.Outcome(a.a.Ask(ctx, ApprovalRequest{Tool: r.Tool, Server: r.Server, Args: r.Args, Rule: r.Rule, Reason: r.Reason}))
+	return approval.Outcome(a.a.Ask(ctx, ApprovalRequest{
+		Tool: r.Tool, Server: r.Server, Args: r.Args, Rule: r.Rule, Reason: r.Reason,
+		Caller: r.Caller, Task: r.Task, Taint: r.Taint, TaintSource: r.TaintSource,
+		DestPinned: r.DestPinned, Hold: r.Hold, CallID: r.CallID,
+	}))
 }
 
 func (a approverAdapter) Timeout() time.Duration { return a.a.Timeout() }

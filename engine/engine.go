@@ -21,9 +21,11 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
@@ -32,6 +34,7 @@ import (
 	"github.com/blashkar/portcullis/internal/core"
 	"github.com/blashkar/portcullis/internal/inject"
 	"github.com/blashkar/portcullis/internal/pin"
+	"github.com/blashkar/portcullis/internal/policy"
 )
 
 // Config is a validated engine configuration: the policy, pins, scan,
@@ -233,6 +236,112 @@ type Call struct {
 	// so numbers stay exact. CheckCall copies them and never changes them;
 	// nil means the call has none.
 	Args map[string]any
+
+	// What the host says about the call. Every field is optional; the zero
+	// value says nothing. Policy rules see them as caller, task, tainted,
+	// taint_known, taint_source and dest_pinned. Text fields must be valid
+	// UTF-8 with only printable characters (no control, zero-width or
+	// direction characters), or the call is refused (CodeInvalidContext).
+
+	// Caller is who calls, such as a SPIFFE ID; at most 256 bytes.
+	Caller string
+	// Task is the task the call is for; at most 256 bytes.
+	Task string
+	// Taint says whether the call carries untrusted data. TaintUnknown, the
+	// zero value, counts as tainted.
+	Taint Taint
+	// TaintSource is what tainted it, in TaintSourceFormat: tool:<name> or
+	// agent:<name>. A tainted call needs one.
+	TaintSource string
+	// DestPinned says, per top-level argument, whether its value is a
+	// destination the host has pinned as trusted. Names match
+	// [a-zA-Z0-9_]{1,64}. A missing argument counts as unpinned.
+	DestPinned map[string]bool
+	// Hold asks for a person's approval of this call, with this reason (at
+	// most 128 bytes), whatever the policy says. It only adds: a call the
+	// policy blocks stays blocked, and without an Approver a held call is
+	// refused.
+	Hold string
+	// ID is the host's ID for the call, at most 256 bytes. It is only
+	// echoed, in the Decision and the approval request: approvals have
+	// their own IDs.
+	ID string
+}
+
+// Taint is what the host says about the data a call carries.
+type Taint int
+
+// Taints.
+const (
+	TaintUnknown Taint = iota // nobody said: counts as tainted
+	TaintClean
+	TaintTainted
+)
+
+// TaintSourceFormat is the format of Call.TaintSource: tool:<name> for data
+// that came from a tool, agent:<name> for data from an agent.
+var TaintSourceFormat = regexp.MustCompile(`^(tool|agent):[a-z0-9_-]{1,64}$`)
+
+// maxDestPinned caps the arguments Call.DestPinned names.
+const maxDestPinned = 256
+
+var argName = regexp.MustCompile(`^[a-zA-Z0-9_]{1,64}$`)
+
+// validate checks what the host says about a call.
+func (c Call) validate() error {
+	for _, f := range []struct {
+		name, v string
+		max     int
+	}{{"Caller", c.Caller, 256}, {"Task", c.Task, 256}, {"TaintSource", c.TaintSource, 256}, {"Hold", c.Hold, 128}, {"ID", c.ID, 256}} {
+		if err := printable(f.v, f.max); err != nil {
+			return fmt.Errorf("%s: %w", f.name, err)
+		}
+	}
+	switch c.Taint {
+	case TaintUnknown, TaintClean, TaintTainted:
+	default:
+		return fmt.Errorf("Taint: unknown value %d", c.Taint)
+	}
+	if c.TaintSource != "" && !TaintSourceFormat.MatchString(c.TaintSource) {
+		return fmt.Errorf("TaintSource %q isn't tool:<name> or agent:<name>", c.TaintSource)
+	}
+	if c.Taint == TaintTainted && c.TaintSource == "" {
+		return errors.New("a tainted call needs a TaintSource")
+	}
+	if len(c.DestPinned) > maxDestPinned {
+		return fmt.Errorf("DestPinned has more than %d arguments", maxDestPinned)
+	}
+	for name := range c.DestPinned {
+		if !argName.MatchString(name) {
+			return fmt.Errorf("DestPinned: %q isn't an argument name", name)
+		}
+	}
+	return nil
+}
+
+// printable checks that s is valid UTF-8, at most limit bytes, with only
+// printable characters: unicode.IsPrint refuses control characters and
+// format ones such as zero-width spaces and direction overrides.
+func printable(s string, limit int) error {
+	if len(s) > limit {
+		return fmt.Errorf("longer than %d bytes", limit)
+	}
+	if !utf8.ValidString(s) {
+		return errors.New("not valid UTF-8")
+	}
+	for _, r := range s {
+		if !unicode.IsPrint(r) {
+			return fmt.Errorf("has the unprintable character %U", r)
+		}
+	}
+	return nil
+}
+
+func (c Call) coreContext() core.CallContext {
+	return core.CallContext{
+		Caller: c.Caller, Task: c.Task, Taint: policy.Taint(c.Taint), TaintSource: c.TaintSource,
+		DestPinned: c.DestPinned, Hold: c.Hold, ID: c.ID,
+	}
 }
 
 // CheckCall decides whether a call may go ahead, waiting for the Approver
@@ -240,11 +349,17 @@ type Call struct {
 // Decision.Forward as the call's arguments: it is the encoding of exactly
 // what was checked. Otherwise send Decision.Error to the caller instead.
 func (e *Engine) CheckCall(ctx context.Context, c Call) Decision {
+	if err := c.validate(); err != nil {
+		return Decision{
+			Code: CodeInvalidContext, Reason: "the call's context isn't valid: " + err.Error(),
+			Error: &Error{Code: CodeInvalidRequest, Message: "portcullis: the call's context isn't valid: " + err.Error()},
+		}
+	}
 	var n core.Note
 	ctx = core.WithNote(ctx, &n)
 	start := time.Now()
-	forward, err := e.core.CheckArgs(ctx, c.Tool, c.Server, c.Args)
-	d := Decision{Allowed: err == nil, Forward: forward}
+	forward, err := e.core.CheckArgs(ctx, c.Tool, c.Server, c.Args, c.coreContext())
+	d := Decision{Allowed: err == nil, Forward: forward, Caller: c.Caller, Task: c.Task, CallID: c.ID}
 	if p := n.Decision; p != nil {
 		d.Rule, d.Reason = p.Rule, p.Reason
 		if w := p.Would; w != nil {
