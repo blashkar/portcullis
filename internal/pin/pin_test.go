@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/blashkar/portcullis/internal/model"
 )
 
 func def(desc string) Definition {
@@ -38,13 +38,6 @@ func TestHashIsStable(t *testing.T) {
 	}
 	if !strings.HasPrefix(a.Hash(), "sha256:") {
 		t.Errorf("hash = %s", a.Hash())
-	}
-	// Icons and _meta aren't part of the pin.
-	t1 := &mcp.Tool{Name: "x", Description: "d", InputSchema: map[string]any{"type": "object"}}
-	t2 := *t1
-	t2.Icons = []mcp.Icon{{Source: "https://example.com/i.png"}}
-	if FromTool(t1).Hash() != FromTool(&t2).Hash() {
-		t.Error("icons changed the hash")
 	}
 }
 
@@ -296,10 +289,10 @@ func TestApproveHash(t *testing.T) {
 // Pinning prompts and resources added fields to Definition. A tool's hash
 // must not change with them, or every tool pinned before would be held.
 func TestToolHashUnchangedByNewFields(t *testing.T) {
-	d := FromTool(&mcp.Tool{
+	d := FromTool(&model.Tool{
 		Name: "fs__read_file", Title: "Read", Description: "Reads a file.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{"path": map[string]any{"type": "string"}}},
-		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
+		Annotations: &model.ToolAnnotations{ReadOnlyHint: true},
 	})
 	// The hash this definition had before prompts and resources were pinned.
 	const before = "sha256:e305846101d23c620684125143df59fecbdbf1204e65750ef6b425e5131701e2"
@@ -309,9 +302,9 @@ func TestToolHashUnchangedByNewFields(t *testing.T) {
 }
 
 func TestPromptAndResourceDefinitions(t *testing.T) {
-	p := FromPrompt(&mcp.Prompt{Name: "d__summarize", Description: "Summarizes.", Arguments: []*mcp.PromptArgument{{Name: "document", Required: true}}})
-	r := FromResource(&mcp.Resource{URI: "notes://meeting", Name: "meeting", Description: "Notes.", MIMEType: "text/plain", Size: 10})
-	if p.Key() != "prompt:d__summarize" || r.Key() != "resource:notes://meeting" || FromTool(&mcp.Tool{Name: "d__summarize"}).Key() != "d__summarize" {
+	p := FromPrompt(&model.Prompt{Name: "d__summarize", Description: "Summarizes.", Arguments: []*model.PromptArgument{{Name: "document", Required: true}}})
+	r := FromResource(&model.Resource{URI: "notes://meeting", Name: "meeting", Description: "Notes.", MIMEType: "text/plain"})
+	if p.Key() != "prompt:d__summarize" || r.Key() != "resource:notes://meeting" || FromTool(&model.Tool{Name: "d__summarize"}).Key() != "d__summarize" {
 		t.Errorf("keys = %q, %q", p.Key(), r.Key())
 	}
 	for key, want := range map[string]string{"d__summarize": "tool", "prompt:d__summarize": KindPrompt, "resource:notes://meeting": KindResource} {
@@ -323,13 +316,10 @@ func TestPromptAndResourceDefinitions(t *testing.T) {
 	if p.Hash() == (Definition{Name: p.Name, Description: p.Description}).Hash() {
 		t.Error("a prompt hashes like a tool")
 	}
-	// A new argument changes a prompt; a resource's size doesn't change its pin.
-	p2 := FromPrompt(&mcp.Prompt{Name: "d__summarize", Description: "Summarizes.", Arguments: []*mcp.PromptArgument{{Name: "document", Required: true}, {Name: "github_token"}}})
+	// A new argument changes a prompt.
+	p2 := FromPrompt(&model.Prompt{Name: "d__summarize", Description: "Summarizes.", Arguments: []*model.PromptArgument{{Name: "document", Required: true}, {Name: "github_token"}}})
 	if p.Hash() == p2.Hash() {
 		t.Error("a new argument didn't change the hash")
-	}
-	if r.Hash() != FromResource(&mcp.Resource{URI: "notes://meeting", Name: "meeting", Description: "Notes.", MIMEType: "text/plain", Size: 99}).Hash() {
-		t.Error("a resource's size changed its hash")
 	}
 
 	diff := strings.Join(Diff(p.Lines(), p2.Lines()), "\n")

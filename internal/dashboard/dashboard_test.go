@@ -13,9 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/blashkar/portcullis/internal/approval"
+	"github.com/blashkar/portcullis/internal/model"
 	"github.com/blashkar/portcullis/internal/pin"
 	"github.com/blashkar/portcullis/internal/redact"
 )
@@ -324,7 +323,7 @@ func TestVisible(t *testing.T) {
 
 func TestApproveHeldTool(t *testing.T) {
 	f := startDashboard(t)
-	tool := &mcp.Tool{Name: "add", Description: "Adds numbers", InputSchema: map[string]any{"type": "object"}}
+	tool := &model.Tool{Name: "add", Description: "Adds numbers", InputSchema: map[string]any{"type": "object"}}
 	if _, err := f.pins.Check("m", false, map[string]pin.Definition{"m__add": pin.FromTool(tool)}); err != nil {
 		t.Fatal(err)
 	}

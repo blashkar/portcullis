@@ -29,7 +29,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/blashkar/portcullis/internal/model"
 )
 
 // Kinds of definition, other than tools.
@@ -46,20 +46,20 @@ const (
 // Fields a tool doesn't have are omitted from its JSON, so a tool's hash is
 // what it was before prompts and resources were pinned.
 type Definition struct {
-	Kind         string                `json:"kind,omitempty"` // "" for a tool
-	Name         string                `json:"name"`
-	URI          string                `json:"uri,omitempty"`
-	Title        string                `json:"title,omitempty"`
-	Description  string                `json:"description,omitempty"`
-	MIMEType     string                `json:"mimeType,omitempty"`
-	Arguments    []*mcp.PromptArgument `json:"arguments,omitempty"`
-	InputSchema  any                   `json:"inputSchema,omitempty"`
-	OutputSchema any                   `json:"outputSchema,omitempty"`
-	Annotations  *mcp.ToolAnnotations  `json:"annotations,omitempty"`
+	Kind         string                  `json:"kind,omitempty"` // "" for a tool
+	Name         string                  `json:"name"`
+	URI          string                  `json:"uri,omitempty"`
+	Title        string                  `json:"title,omitempty"`
+	Description  string                  `json:"description,omitempty"`
+	MIMEType     string                  `json:"mimeType,omitempty"`
+	Arguments    []*model.PromptArgument `json:"arguments,omitempty"`
+	InputSchema  any                     `json:"inputSchema,omitempty"`
+	OutputSchema any                     `json:"outputSchema,omitempty"`
+	Annotations  *model.ToolAnnotations  `json:"annotations,omitempty"`
 }
 
 // FromTool returns a tool's definition, as the server named it.
-func FromTool(t *mcp.Tool) Definition {
+func FromTool(t *model.Tool) Definition {
 	return Definition{
 		Name: t.Name, Title: t.Title, Description: t.Description,
 		InputSchema: t.InputSchema, OutputSchema: t.OutputSchema, Annotations: t.Annotations,
@@ -67,12 +67,12 @@ func FromTool(t *mcp.Tool) Definition {
 }
 
 // FromPrompt returns a prompt's definition.
-func FromPrompt(p *mcp.Prompt) Definition {
+func FromPrompt(p *model.Prompt) Definition {
 	return Definition{Kind: KindPrompt, Name: p.Name, Title: p.Title, Description: p.Description, Arguments: p.Arguments}
 }
 
 // FromResource returns a resource's definition.
-func FromResource(r *mcp.Resource) Definition {
+func FromResource(r *model.Resource) Definition {
 	return Definition{
 		Kind: KindResource, Name: r.Name, URI: r.URI, Title: r.Title,
 		Description: r.Description, MIMEType: r.MIMEType,
@@ -103,6 +103,13 @@ func KindOf(key string) string {
 	}
 	return "tool"
 }
+
+// HashFormat names how Hash derives a hash: the SHA-256 of Definition's
+// JSON encoding, struct fields in their declared order, map keys sorted,
+// schema numbers as float64 (as encoding/json decodes them). Pin files
+// store hashes made this way; a change to any of it must come with a new
+// name and a migration, or every approved definition reads as changed.
+const HashFormat = "sha256-json-v1"
 
 // Hash returns a hash of the definition. JSON objects are encoded with
 // sorted keys, so the same definition always hashes the same.

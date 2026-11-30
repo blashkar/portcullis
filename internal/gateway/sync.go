@@ -9,6 +9,7 @@ import (
 
 	"github.com/blashkar/portcullis/internal/config"
 	"github.com/blashkar/portcullis/internal/core"
+	"github.com/blashkar/portcullis/internal/mcpadapt"
 	"github.com/blashkar/portcullis/internal/pin"
 	"github.com/blashkar/portcullis/internal/scan"
 )
@@ -125,8 +126,8 @@ func (g *Gateway) syncTools(ctx context.Context, u *upstream) error {
 			g.mu.Unlock()
 			return offered
 		},
-		def:  pin.FromTool,
-		scan: scan.Tool,
+		def:  func(t *mcp.Tool) pin.Definition { return pin.FromTool(mcpadapt.Tool(t)) },
+		scan: func(t *mcp.Tool, others []string) []scan.Finding { return scan.Tool(mcpadapt.Tool(t), others) },
 		add: func(u *upstream, name string, t *mcp.Tool) bool {
 			g.server.AddTool(t, g.toolHandler(u.name, strings.TrimPrefix(name, u.name+config.Separator)))
 			return true
@@ -153,8 +154,8 @@ func (g *Gateway) syncPrompts(ctx context.Context, u *upstream) error {
 			}
 			return offered
 		},
-		def:  pin.FromPrompt,
-		scan: scan.Prompt,
+		def:  func(p *mcp.Prompt) pin.Definition { return pin.FromPrompt(mcpadapt.Prompt(p)) },
+		scan: func(p *mcp.Prompt, others []string) []scan.Finding { return scan.Prompt(mcpadapt.Prompt(p), others) },
 		add: func(u *upstream, name string, p *mcp.Prompt) bool {
 			g.server.AddPrompt(p, g.promptHandler(u.name, name, strings.TrimPrefix(name, u.name+config.Separator)))
 			return true
@@ -206,8 +207,10 @@ func (g *Gateway) syncResources(ctx context.Context, u *upstream) error {
 			}
 			return offered
 		},
-		def:  pin.FromResource,
-		scan: scan.Resource,
+		def: func(r *mcp.Resource) pin.Definition { return pin.FromResource(mcpadapt.Resource(r)) },
+		scan: func(r *mcp.Resource, others []string) []scan.Finding {
+			return scan.Resource(mcpadapt.Resource(r), others)
+		},
 		add: func(u *upstream, uri string, r *mcp.Resource) bool {
 			g.mu.Lock()
 			owner, taken := g.resources[uri]

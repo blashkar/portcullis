@@ -639,7 +639,7 @@ out, rd := e.ScreenResult(ctx, call, result) // send out, whatever rd says
 ```sh
 make test   # go test -race ./...
 make lint   # golangci-lint
-make fuzz   # short fuzzing pass (FUZZTIME=30s each; CI runs it on every PR) over the JSON-RPC parser, line reader, argument decoding, scanner, redactor and injection patterns
+make fuzz   # short fuzzing pass (FUZZTIME=30s each; CI runs it on every PR) over the JSON-RPC parser, line reader, argument decoding, scanner, redactor, injection patterns and pin hashing
 make vuln   # govulncheck
 make sandbox && sandbox/check.sh filesystem   # build and verify the sandboxed servers
 make demo   # the malicious-server demo
