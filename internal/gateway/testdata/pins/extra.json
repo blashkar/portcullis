@@ -1,0 +1,28 @@
+{
+  "tools": [
+    {"name": "annotated", "title": "Annotated tool", "description": "Has every annotation.",
+     "inputSchema": {"type": "object", "properties": {"n": {"type": "integer", "maximum": 9007199254740993, "minimum": -1.0, "multipleOf": 0.1, "default": 1e21}}},
+     "outputSchema": {"type": "object", "properties": {"ok": {"type": "boolean"}}},
+     "annotations": {"title": "Ann", "destructiveHint": true, "idempotentHint": true, "openWorldHint": false, "readOnlyHint": false}},
+    {"name": "partial_hints", "description": "Only some hints.", "inputSchema": {"type": "object"},
+     "annotations": {"readOnlyHint": true}},
+    {"name": "unicode", "description": "Prüft «Zeichen» — 日本語 and emoji 🚀, plus escapes <&> and é.",
+     "inputSchema": {"type": "object", "properties": {"ключ": {"type": "string", "enum": ["a", "b", " "]}}, "required": ["ключ"]}},
+    {"name": "nested", "description": "Deep schema.",
+     "inputSchema": {"type": "object", "properties": {"a": {"type": "array", "items": {"type": "object", "properties": {"b": {"type": "array", "items": [{"type": "string"}, {"type": "number"}]}}}}}, "additionalProperties": false, "$defs": {"x": {"type": "null"}}}},
+    {"name": "meta_and_icons", "description": "Has _meta and icons, which pins leave out.", "inputSchema": {"type": "object"},
+     "_meta": {"note": "x"}, "icons": [{"src": "https://example.com/i.png", "mimeType": "image/png"}]},
+    {"name": "empty_desc", "inputSchema": {"type": "object", "properties": {}}}
+  ],
+  "prompts": [
+    {"name": "summarize", "title": "Summarize", "description": "Summarizes a text.",
+     "arguments": [{"name": "text", "description": "The text.", "required": true}, {"name": "style", "title": "Style"}]},
+    {"name": "bare"},
+    {"name": "with_meta", "description": "x", "_meta": {"k": "v"}, "icons": [{"src": "https://example.com/p.png"}]}
+  ],
+  "resources": [
+    {"uri": "notes://meeting", "name": "meeting", "title": "Meeting notes", "description": "Notes.", "mimeType": "text/markdown", "size": 1234,
+     "annotations": {"audience": ["user"], "priority": 0.5}},
+    {"uri": "file:///etc/hosts", "name": "hosts"}
+  ]
+}

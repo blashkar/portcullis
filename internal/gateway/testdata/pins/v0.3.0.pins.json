@@ -1,0 +1,1908 @@
+{
+  "version": 1,
+  "tools": {
+    "everything__echo": {
+      "server": "everything",
+      "hash": "sha256:7005b5e36468c8b782e1f8638530f67af90dd54770d4c620b1d5ee4173d4312f",
+      "definition": {
+        "name": "everything__echo",
+        "title": "Echo Tool",
+        "description": "Echoes back the input string",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "message": {
+              "description": "Message to echo",
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__get-annotated-message": {
+      "server": "everything",
+      "hash": "sha256:f97d6b389df4506ca53cc11a7498008f1287cc96973d8cc6cd58e4efd99a0a83",
+      "definition": {
+        "name": "everything__get-annotated-message",
+        "title": "Get Annotated Message Tool",
+        "description": "Demonstrates how annotations can be used to provide metadata about content.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "includeImage": {
+              "default": false,
+              "description": "Whether to include an example image",
+              "type": "boolean"
+            },
+            "messageType": {
+              "description": "Type of message to demonstrate different annotation patterns",
+              "enum": [
+                "error",
+                "success",
+                "debug"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "messageType"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__get-env": {
+      "server": "everything",
+      "hash": "sha256:da00c511abc1f4f07c0e768bc91cd9a5e65ec8d838c61ce775673d9cac1e0fb1",
+      "definition": {
+        "name": "everything__get-env",
+        "title": "Print Environment Tool",
+        "description": "Returns all environment variables, helpful for debugging MCP server configuration",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {},
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__get-header-params": {
+      "server": "everything",
+      "hash": "sha256:bdd9da6321aec498e0c289bda52e4f9e62c14917393c38c2ca4ab82b5b26fd99",
+      "definition": {
+        "name": "everything__get-header-params",
+        "title": "Get Header Params Tool",
+        "description": "Returns its region argument and the Mcp-Param-Region HTTP header it arrived in. Demonstrates x-mcp-header (a 2026-07-28 Streamable HTTP client mirrors the argument into the header) and JSON Schema 2020-12 input and output schemas.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "region": {
+              "description": "A region name, e.g. eu-west. Mirrored into the Mcp-Param-Region HTTP header.",
+              "type": "string",
+              "x-mcp-header": "Region"
+            },
+            "repeat": {
+              "default": 1,
+              "description": "How many times to repeat the region in the result (1-3)",
+              "maximum": 3,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "region"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "region": {
+              "type": "string"
+            },
+            "regionHeader": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The Mcp-Param-Region header the request carried, if any"
+            },
+            "repeated": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "region",
+            "regionHeader",
+            "repeated"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__get-resource-links": {
+      "server": "everything",
+      "hash": "sha256:56a4659a17ca88405e3bf342e9fbf7c9c99a992a9b70dbecb8cd3b2e16c643e5",
+      "definition": {
+        "name": "everything__get-resource-links",
+        "title": "Get Resource Links Tool",
+        "description": "Returns up to ten resource links that reference different types of resources",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "count": {
+              "default": 3,
+              "description": "Number of resource links to return (1-10)",
+              "maximum": 10,
+              "minimum": 1,
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__get-resource-reference": {
+      "server": "everything",
+      "hash": "sha256:767c5a6ca587e551a1cb3b4e068c8ad478835ceaaa8220332287a07d9753a175",
+      "definition": {
+        "name": "everything__get-resource-reference",
+        "title": "Get Resource Reference Tool",
+        "description": "Returns a resource reference that can be used by MCP clients",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "resourceId": {
+              "default": 1,
+              "description": "ID of the text resource to fetch",
+              "type": "number"
+            },
+            "resourceType": {
+              "default": "Text",
+              "enum": [
+                "Text",
+                "Blob"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__get-structured-content": {
+      "server": "everything",
+      "hash": "sha256:8cb1bf5d83810417ed8eccf24be8f954f573bd5e0ebf5e48d6f473bdbc63bf0a",
+      "definition": {
+        "name": "everything__get-structured-content",
+        "title": "Get Structured Content Tool",
+        "description": "Returns structured content along with an output schema for client data validation",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "location": {
+              "description": "Choose city",
+              "enum": [
+                "New York",
+                "Chicago",
+                "Los Angeles"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "location"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "conditions": {
+              "description": "Weather conditions description",
+              "type": "string"
+            },
+            "humidity": {
+              "description": "Humidity percentage",
+              "type": "number"
+            },
+            "temperature": {
+              "description": "Temperature in celsius",
+              "type": "number"
+            }
+          },
+          "required": [
+            "temperature",
+            "conditions",
+            "humidity"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__get-sum": {
+      "server": "everything",
+      "hash": "sha256:941f90ddae69c397a4aa1337821fa5c1fde2b2760d050c1bf3a4e416ad401899",
+      "definition": {
+        "name": "everything__get-sum",
+        "title": "Get Sum Tool",
+        "description": "Returns the sum of two numbers",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "a": {
+              "description": "First number",
+              "type": "number"
+            },
+            "b": {
+              "description": "Second number",
+              "type": "number"
+            }
+          },
+          "required": [
+            "a",
+            "b"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__get-tiny-image": {
+      "server": "everything",
+      "hash": "sha256:643cfe6a95980710567110694d8d11acfd8d4238a6cfe0056deec622f0d4c74a",
+      "definition": {
+        "name": "everything__get-tiny-image",
+        "title": "Get Tiny Image Tool",
+        "description": "Returns a tiny MCP logo image.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {},
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__gzip-file-as-resource": {
+      "server": "everything",
+      "hash": "sha256:84628d33f2c2b2d927e04438419ac7a7e7182a9e93790be469c5d6aaa327c878",
+      "definition": {
+        "name": "everything__gzip-file-as-resource",
+        "title": "GZip File as Resource Tool",
+        "description": "Compresses a single file using gzip compression. Depending upon the selected output type, returns either the compressed data as a gzipped resource or a resource link, allowing it to be downloaded in a subsequent request: during the current session for a 2025-era client, or for ten minutes at a minted URI on protocol version 2026-07-28.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "data": {
+              "default": "https://raw.githubusercontent.com/modelcontextprotocol/servers/refs/heads/main/README.md",
+              "description": "URL or data URI of the file content to compress",
+              "format": "uri",
+              "type": "string"
+            },
+            "name": {
+              "default": "README.md.gz",
+              "description": "Name of the output file (at most 255 characters)",
+              "maxLength": 255,
+              "type": "string"
+            },
+            "outputType": {
+              "default": "resourceLink",
+              "description": "How the resulting gzipped file should be returned. 'resourceLink' returns a link to a resource that can be read later, 'resource' returns a full resource object.",
+              "enum": [
+                "resourceLink",
+                "resource"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": true,
+          "readOnlyHint": false
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__toggle-simulated-logging": {
+      "server": "everything",
+      "hash": "sha256:ac739dbf87ce22009974c7855f2cadeaa2050b44612184d6bff6a17326003913",
+      "definition": {
+        "name": "everything__toggle-simulated-logging",
+        "title": "Toggle Simulated Logging",
+        "description": "Toggles simulated, random-leveled logging on or off. Deprecated: 2025-era clients only, since protocol version 2026-07-28 removes logging/setLevel; use trigger-log-messages with a per-request log level instead.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {},
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__toggle-subscriber-updates": {
+      "server": "everything",
+      "hash": "sha256:5b90ae189631423c24e4d8aacbdeb3bd684d80ffddd4d7a3c15d28360f111587",
+      "definition": {
+        "name": "everything__toggle-subscriber-updates",
+        "title": "Toggle Subscriber Updates",
+        "description": "Toggles simulated resource subscription updates on or off. Deprecated: 2025-era clients only, since protocol version 2026-07-28 removes resources/subscribe; use trigger-resource-update with a subscriptions/listen stream instead.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {},
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__trigger-list-changed": {
+      "server": "everything",
+      "hash": "sha256:2dda839b3183db5bf28fc02617dab52acd720c69df7ee9c17eada9eb6025bc62",
+      "definition": {
+        "name": "everything__trigger-list-changed",
+        "title": "Trigger List Changed Tool",
+        "description": "Sends a notifications/\u003clist\u003e/list_changed for the tool, prompt or resource list. On protocol version 2026-07-28 it is delivered on each subscriptions/listen stream that asked for that list; a 2025-era client receives it unsolicited.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "list": {
+              "description": "Which list to announce as changed",
+              "enum": [
+                "tools",
+                "prompts",
+                "resources"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "list"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__trigger-log-messages": {
+      "server": "everything",
+      "hash": "sha256:33ed8a8120c3bbd74f1adffee63558cb161b873d602ecb1bde854cf502a93d95",
+      "definition": {
+        "name": "everything__trigger-log-messages",
+        "title": "Trigger Log Messages Tool",
+        "description": "Sends one log message at each logging level during the call. On protocol version 2026-07-28 only the messages at or above the level the request names in _meta (io.modelcontextprotocol/logLevel) are sent, and none if it names no level; a 2025-era client gets those at or above the level it set with logging/setLevel. Deprecated: logging is deprecated as of protocol version 2026-07-28.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {},
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__trigger-long-running-operation": {
+      "server": "everything",
+      "hash": "sha256:6bd9e267037c33b6c0fb205ef3303823fbadbd127e21584ea4068b219c7ffa49",
+      "definition": {
+        "name": "everything__trigger-long-running-operation",
+        "title": "Trigger Long Running Operation Tool",
+        "description": "Demonstrates a long running operation with progress updates.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "duration": {
+              "default": 10,
+              "description": "Duration of the operation in seconds",
+              "type": "number"
+            },
+            "steps": {
+              "default": 5,
+              "description": "Number of steps in the operation",
+              "type": "number"
+            }
+          },
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "everything__trigger-resource-update": {
+      "server": "everything",
+      "hash": "sha256:1f20507f7a09ea57f8b0c29d906e30d9c26f2cfd7b788c3e88a4d7465934a57a",
+      "definition": {
+        "name": "everything__trigger-resource-update",
+        "title": "Trigger Resource Update Tool",
+        "description": "Sends a notifications/resources/updated for a resource URI. On protocol version 2026-07-28 it is delivered on each subscriptions/listen stream whose resourceSubscriptions name the URI; a 2025-era client receives it once it has called resources/subscribe for the URI.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "uri": {
+              "description": "The URI of the resource to announce as updated, e.g. demo://resource/dynamic/text/1",
+              "type": "string"
+            }
+          },
+          "required": [
+            "uri"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.45947Z"
+    },
+    "extra__annotated": {
+      "server": "extra",
+      "hash": "sha256:9d7052599195e4868148e693df0d8e45263523fcda07671f3dcb4fcdc96a9b86",
+      "definition": {
+        "name": "extra__annotated",
+        "title": "Annotated tool",
+        "description": "Has every annotation.",
+        "inputSchema": {
+          "properties": {
+            "n": {
+              "default": 1e+21,
+              "maximum": 9007199254740992,
+              "minimum": -1,
+              "multipleOf": 0.1,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "outputSchema": {
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false,
+          "title": "Ann"
+        }
+      },
+      "approved": "2026-11-30T20:10:12.470603Z"
+    },
+    "extra__empty_desc": {
+      "server": "extra",
+      "hash": "sha256:3c2af2660d558cc9dc9db5823b38b50d31512ce2aab09e02fbe9c3937a44a13e",
+      "definition": {
+        "name": "extra__empty_desc",
+        "inputSchema": {
+          "properties": {},
+          "type": "object"
+        }
+      },
+      "approved": "2026-11-30T20:10:12.470603Z"
+    },
+    "extra__meta_and_icons": {
+      "server": "extra",
+      "hash": "sha256:1b50348a973937836205a5a7057f312da8fe21dd4656024c1f922719693363df",
+      "definition": {
+        "name": "extra__meta_and_icons",
+        "description": "Has _meta and icons, which pins leave out.",
+        "inputSchema": {
+          "type": "object"
+        }
+      },
+      "approved": "2026-11-30T20:10:12.470603Z"
+    },
+    "extra__nested": {
+      "server": "extra",
+      "hash": "sha256:d77f22dddf89755431dd8c2e583da4588459be334bddf8554065d45404f0fec7",
+      "definition": {
+        "name": "extra__nested",
+        "description": "Deep schema.",
+        "inputSchema": {
+          "$defs": {
+            "x": {
+              "type": "null"
+            }
+          },
+          "additionalProperties": false,
+          "properties": {
+            "a": {
+              "items": {
+                "properties": {
+                  "b": {
+                    "items": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "approved": "2026-11-30T20:10:12.470603Z"
+    },
+    "extra__partial_hints": {
+      "server": "extra",
+      "hash": "sha256:df19de89a61e89364e946d7bad39ebbd19e55f30033cb3f8ddc4ddea2db99003",
+      "definition": {
+        "name": "extra__partial_hints",
+        "description": "Only some hints.",
+        "inputSchema": {
+          "type": "object"
+        },
+        "annotations": {
+          "idempotentHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.470603Z"
+    },
+    "extra__unicode": {
+      "server": "extra",
+      "hash": "sha256:c6275536f55b9fd774ae32b91df348134190e3219ef0606f912cfbec1578e99e",
+      "definition": {
+        "name": "extra__unicode",
+        "description": "Prüft «Zeichen» — 日本語 and emoji 🚀, plus escapes \u003c\u0026\u003e and é.",
+        "inputSchema": {
+          "properties": {
+            "ключ": {
+              "enum": [
+                "a",
+                "b",
+                "\u2028"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "ключ"
+          ],
+          "type": "object"
+        }
+      },
+      "approved": "2026-11-30T20:10:12.470603Z"
+    },
+    "filesystem__create_directory": {
+      "server": "filesystem",
+      "hash": "sha256:6fcee88b0691881c94d8cac6460d602f79e7c1516373bdbad0bc1f3c8a7357fb",
+      "definition": {
+        "name": "filesystem__create_directory",
+        "title": "Create Directory",
+        "description": "Create a new directory or ensure a directory exists. Can create multiple nested directories in one operation. If the directory already exists, this operation will succeed silently. Perfect for setting up directory structures for projects or ensuring required paths exist. Only works within allowed directories.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__directory_tree": {
+      "server": "filesystem",
+      "hash": "sha256:66ee031bf2902a75dd4456863c9ab1d77b9377a736f63f7655a18d5ce4b5cdbb",
+      "definition": {
+        "name": "filesystem__directory_tree",
+        "title": "Directory Tree",
+        "description": "Get a recursive tree view of files and directories as a JSON structure. Each entry includes 'name', 'type' (file/directory), and 'children' for directories. Files have no children array, while directories always have a children array (which may be empty). The output is formatted with 2-space indentation for readability. Only works within allowed directories.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "excludePatterns": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__edit_file": {
+      "server": "filesystem",
+      "hash": "sha256:29d7189184243dbda84a0b9f3226a99580b206635a7931152fe7e3b6edafce45",
+      "definition": {
+        "name": "filesystem__edit_file",
+        "title": "Edit File",
+        "description": "Make line-based edits to a text file. Each edit replaces exact line sequences with new content. Returns a git-style diff showing the changes made. Only works within allowed directories.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "dryRun": {
+              "default": false,
+              "description": "Preview changes using git-style diff format",
+              "type": "boolean"
+            },
+            "edits": {
+              "items": {
+                "properties": {
+                  "newText": {
+                    "description": "Text to replace with",
+                    "type": "string"
+                  },
+                  "oldText": {
+                    "description": "Text to search for - must match exactly",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "oldText",
+                  "newText"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "edits"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__get_file_info": {
+      "server": "filesystem",
+      "hash": "sha256:dba0838fa13c9ba48de860b10025fc3195293c2152ff4ff99fa964c5b54d8f71",
+      "definition": {
+        "name": "filesystem__get_file_info",
+        "title": "Get File Info",
+        "description": "Retrieve detailed metadata about a file or directory. Returns comprehensive information including size, creation time, last modified time, permissions, and type. This tool is perfect for understanding file characteristics without reading the actual content. Only works within allowed directories.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__list_allowed_directories": {
+      "server": "filesystem",
+      "hash": "sha256:c2956debdb512267fea43252e33fedf96b44bcf669180862e4570bbae8488387",
+      "definition": {
+        "name": "filesystem__list_allowed_directories",
+        "title": "List Allowed Directories",
+        "description": "Returns the list of directories that this server is allowed to access. Subdirectories within these allowed directories are also accessible. Use this to understand which directories and their nested paths are available before trying to access files.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {},
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__list_directory": {
+      "server": "filesystem",
+      "hash": "sha256:9432cba3a81daaecd38685b1aba4e961e926d32f50fd7778ef32df9420450d39",
+      "definition": {
+        "name": "filesystem__list_directory",
+        "title": "List Directory",
+        "description": "Get a detailed listing of all files and directories in a specified path. Results clearly distinguish between files and directories with [FILE] and [DIR] prefixes. This tool is essential for understanding directory structure and finding specific files within a directory. Only works within allowed directories.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__list_directory_with_sizes": {
+      "server": "filesystem",
+      "hash": "sha256:2445ec9f71307fe950fe3e625b24f17a35aca2b28ffd7a48820dc45cd14cde79",
+      "definition": {
+        "name": "filesystem__list_directory_with_sizes",
+        "title": "List Directory with Sizes",
+        "description": "Get a detailed listing of all files and directories in a specified path, including sizes. Results clearly distinguish between files and directories with [FILE] and [DIR] prefixes. This tool is useful for understanding directory structure and finding specific files within a directory. Only works within allowed directories.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "sortBy": {
+              "default": "name",
+              "description": "Sort entries by name or size",
+              "enum": [
+                "name",
+                "size"
+              ],
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__move_file": {
+      "server": "filesystem",
+      "hash": "sha256:cd4bf428b2e3e3e1007f83084ba45e3116828f4548a3f69abbcdb3c7019f203e",
+      "definition": {
+        "name": "filesystem__move_file",
+        "title": "Move File",
+        "description": "Move or rename files and directories. Can move files between directories and rename them in a single operation. If the destination exists, the operation will fail. Works across different directories and can be used for simple renaming within the same directory. Both source and destination must be within allowed directories.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "destination": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "destination"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__read_file": {
+      "server": "filesystem",
+      "hash": "sha256:81262362b8990ff3e998db7b1a464dae1188eb4c050c71cc00d09649a96eb2ec",
+      "definition": {
+        "name": "filesystem__read_file",
+        "title": "Read File (Deprecated)",
+        "description": "Read the complete contents of a file as text. DEPRECATED: Use read_text_file instead.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "head": {
+              "description": "If provided, returns only the first N lines of the file",
+              "type": "number"
+            },
+            "path": {
+              "type": "string"
+            },
+            "tail": {
+              "description": "If provided, returns only the last N lines of the file",
+              "type": "number"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__read_media_file": {
+      "server": "filesystem",
+      "hash": "sha256:f5b08585917390a4cc25ef562340041bbeb5ab7a2bc0c60355aa9ff3e51cd88e",
+      "definition": {
+        "name": "filesystem__read_media_file",
+        "title": "Read Media File",
+        "description": "Read a file and return it as a base64-encoded content block with its MIME type. Image and audio files are returned as image/audio content; any other file type is returned as an embedded resource. Only works within allowed directories.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "items": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "data": {
+                        "type": "string"
+                      },
+                      "mimeType": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "enum": [
+                          "image",
+                          "audio"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "data",
+                      "mimeType"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "resource": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "blob": {
+                            "type": "string"
+                          },
+                          "mimeType": {
+                            "type": "string"
+                          },
+                          "uri": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "uri",
+                          "blob"
+                        ],
+                        "type": "object"
+                      },
+                      "type": {
+                        "const": "resource",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "resource"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__read_multiple_files": {
+      "server": "filesystem",
+      "hash": "sha256:d33cae384690fe9a07953037002ed189754367eff60f0f8cc2a38100054b03eb",
+      "definition": {
+        "name": "filesystem__read_multiple_files",
+        "title": "Read Multiple Files",
+        "description": "Read the contents of multiple files simultaneously. This is more efficient than reading files one by one when you need to analyze or compare multiple files. Each file's content is returned with its path as a reference. Failed reads for individual files won't stop the entire operation. Only works within allowed directories.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "paths": {
+              "description": "Array of file paths to read. Each path must be a string pointing to a valid file within allowed directories.",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "paths"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__read_text_file": {
+      "server": "filesystem",
+      "hash": "sha256:a389117c66e26039c0e4ba267f2e74a033c0d3e84b5f153bc05ffb8f4fa4d2ea",
+      "definition": {
+        "name": "filesystem__read_text_file",
+        "title": "Read Text File",
+        "description": "Read the complete contents of a file from the file system as text. Handles various text encodings and provides detailed error messages if the file cannot be read. Use this tool when you need to examine the contents of a single file. Use the 'head' parameter to read only the first N lines of a file, or the 'tail' parameter to read only the last N lines of a file. Operates on the file as text regardless of extension. Only works within allowed directories.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "head": {
+              "description": "If provided, returns only the first N lines of the file",
+              "type": "number"
+            },
+            "path": {
+              "type": "string"
+            },
+            "tail": {
+              "description": "If provided, returns only the last N lines of the file",
+              "type": "number"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__search_files": {
+      "server": "filesystem",
+      "hash": "sha256:99843bac4bd36dbc58b2a2c34c0211040324c3e3f43533aca08b45dde2655525",
+      "definition": {
+        "name": "filesystem__search_files",
+        "title": "Search Files",
+        "description": "Recursively search for files and directories matching a pattern. The patterns should be glob-style patterns that match paths relative to the working directory. Use pattern like '*.ext' to match files in current directory, and '**/*.ext' to match files in all subdirectories. Returns full paths to all matching items. Great for finding files when you don't know their exact location. Only searches within allowed directories.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "excludePatterns": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "path": {
+              "type": "string"
+            },
+            "pattern": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "pattern"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "filesystem__write_file": {
+      "server": "filesystem",
+      "hash": "sha256:b4ba2ef6919aa9442d52b1a6e5238732064a4cb13a960b47fbe2635280fa2573",
+      "definition": {
+        "name": "filesystem__write_file",
+        "title": "Write File",
+        "description": "Create a new file or completely overwrite an existing file with new content. Use with caution as it will overwrite existing files without warning. Handles text content with proper encoding. Only works within allowed directories.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "content": {
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "content"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "content": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "content"
+          ],
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        }
+      },
+      "approved": "2026-11-30T20:10:12.48974Z"
+    },
+    "git__git_add": {
+      "server": "git",
+      "hash": "sha256:32a2c480d1e13740b9fc6193c3a184362801cb7360240a2af4d8172db06ef7c0",
+      "definition": {
+        "name": "git__git_add",
+        "description": "Adds file contents to the staging area",
+        "inputSchema": {
+          "properties": {
+            "files": {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "title": "Files",
+              "type": "array"
+            },
+            "repo_path": {
+              "title": "Repo Path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo_path",
+            "files"
+          ],
+          "title": "addArguments",
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        }
+      },
+      "approved": "2026-11-30T20:10:12.497598Z"
+    },
+    "git__git_branch": {
+      "server": "git",
+      "hash": "sha256:69f0bd54e040b58c551b66b0ce35029bc3ca710493ea806f8bca0a567e9c8fa3",
+      "definition": {
+        "name": "git__git_branch",
+        "description": "List Git branches",
+        "inputSchema": {
+          "properties": {
+            "branch_type": {
+              "description": "Whether to list local branches ('local'), remote branches ('remote') or all branches('all').",
+              "title": "Branch Type",
+              "type": "string"
+            },
+            "contains": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The commit sha that branch should contain. Do not pass anything to this param if no commit sha is specified",
+              "title": "Contains"
+            },
+            "not_contains": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The commit sha that branch should NOT contain. Do not pass anything to this param if no commit sha is specified",
+              "title": "Not Contains"
+            },
+            "repo_path": {
+              "description": "The path to the Git repository.",
+              "title": "Repo Path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo_path",
+            "branch_type"
+          ],
+          "title": "branchArguments",
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.497598Z"
+    },
+    "git__git_checkout": {
+      "server": "git",
+      "hash": "sha256:01de8a4c15cfb93d46229cfd3f45f9c25273b965c29fb5aa812ae5d966b5ef56",
+      "definition": {
+        "name": "git__git_checkout",
+        "description": "Switches branches",
+        "inputSchema": {
+          "properties": {
+            "branch_name": {
+              "title": "Branch Name",
+              "type": "string"
+            },
+            "repo_path": {
+              "title": "Repo Path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo_path",
+            "branch_name"
+          ],
+          "title": "checkoutArguments",
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        }
+      },
+      "approved": "2026-11-30T20:10:12.497598Z"
+    },
+    "git__git_commit": {
+      "server": "git",
+      "hash": "sha256:c41e20effa23f133c625cf8eea5bdc56c8676c26c8a25dd779b99ea52add801c",
+      "definition": {
+        "name": "git__git_commit",
+        "description": "Records changes to the repository",
+        "inputSchema": {
+          "properties": {
+            "message": {
+              "title": "Message",
+              "type": "string"
+            },
+            "repo_path": {
+              "title": "Repo Path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo_path",
+            "message"
+          ],
+          "title": "commitArguments",
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        }
+      },
+      "approved": "2026-11-30T20:10:12.497598Z"
+    },
+    "git__git_create_branch": {
+      "server": "git",
+      "hash": "sha256:e9131f554301983b97735dab24d858541effc2b987960541cd337aa9d358559c",
+      "definition": {
+        "name": "git__git_create_branch",
+        "description": "Creates a new branch from an optional base branch",
+        "inputSchema": {
+          "properties": {
+            "base_branch": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Base Branch"
+            },
+            "branch_name": {
+              "title": "Branch Name",
+              "type": "string"
+            },
+            "repo_path": {
+              "title": "Repo Path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo_path",
+            "branch_name"
+          ],
+          "title": "create_branchArguments",
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        }
+      },
+      "approved": "2026-11-30T20:10:12.497598Z"
+    },
+    "git__git_diff": {
+      "server": "git",
+      "hash": "sha256:32d7ec2b1d1dcafcf93642465d79503d69ddbb6da904d9bf22cef7a42fc5d1b1",
+      "definition": {
+        "name": "git__git_diff",
+        "description": "Shows differences between branches or commits",
+        "inputSchema": {
+          "properties": {
+            "context_lines": {
+              "default": 3,
+              "title": "Context Lines",
+              "type": "integer"
+            },
+            "repo_path": {
+              "title": "Repo Path",
+              "type": "string"
+            },
+            "target": {
+              "title": "Target",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo_path",
+            "target"
+          ],
+          "title": "diffArguments",
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.497598Z"
+    },
+    "git__git_diff_staged": {
+      "server": "git",
+      "hash": "sha256:6f7a26ca43bbf866a4966aa72bb3097ee092ae7f56af0e69cc43f365102c25b1",
+      "definition": {
+        "name": "git__git_diff_staged",
+        "description": "Shows changes that are staged for commit",
+        "inputSchema": {
+          "properties": {
+            "context_lines": {
+              "default": 3,
+              "title": "Context Lines",
+              "type": "integer"
+            },
+            "repo_path": {
+              "title": "Repo Path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo_path"
+          ],
+          "title": "diff_stagedArguments",
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.497598Z"
+    },
+    "git__git_diff_unstaged": {
+      "server": "git",
+      "hash": "sha256:a11ceb4432ce77fbf4f7c34c599f281cfef0c0c8fae6be4bb5c502e665af7d46",
+      "definition": {
+        "name": "git__git_diff_unstaged",
+        "description": "Shows changes in the working directory that are not yet staged",
+        "inputSchema": {
+          "properties": {
+            "context_lines": {
+              "default": 3,
+              "title": "Context Lines",
+              "type": "integer"
+            },
+            "repo_path": {
+              "title": "Repo Path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo_path"
+          ],
+          "title": "diff_unstagedArguments",
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.497598Z"
+    },
+    "git__git_log": {
+      "server": "git",
+      "hash": "sha256:9fc981ce31195894ff14661eea7b4e7037e2e0002de51a67ec88b829ddc3d9bb",
+      "definition": {
+        "name": "git__git_log",
+        "description": "Shows the commit logs",
+        "inputSchema": {
+          "properties": {
+            "end_timestamp": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "End timestamp for filtering commits. Accepts: ISO 8601 format (e.g., '2024-01-15T14:30:25'), relative dates (e.g., '2 weeks ago', 'yesterday'), or absolute dates (e.g., '2024-01-15', 'Jan 15 2024')",
+              "title": "End Timestamp"
+            },
+            "max_count": {
+              "default": 10,
+              "title": "Max Count",
+              "type": "integer"
+            },
+            "repo_path": {
+              "title": "Repo Path",
+              "type": "string"
+            },
+            "start_timestamp": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Start timestamp for filtering commits. Accepts: ISO 8601 format (e.g., '2024-01-15T14:30:25'), relative dates (e.g., '2 weeks ago', 'yesterday'), or absolute dates (e.g., '2024-01-15', 'Jan 15 2024')",
+              "title": "Start Timestamp"
+            }
+          },
+          "required": [
+            "repo_path"
+          ],
+          "title": "logArguments",
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.497598Z"
+    },
+    "git__git_reset": {
+      "server": "git",
+      "hash": "sha256:d3b7afdac52330b26e6908b4b5448ede37515bb1b3ea211625db28987f5583bc",
+      "definition": {
+        "name": "git__git_reset",
+        "description": "Unstages all staged changes",
+        "inputSchema": {
+          "properties": {
+            "repo_path": {
+              "title": "Repo Path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo_path"
+          ],
+          "title": "resetArguments",
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": true,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": false
+        }
+      },
+      "approved": "2026-11-30T20:10:12.497598Z"
+    },
+    "git__git_show": {
+      "server": "git",
+      "hash": "sha256:94de31b1a45ef76bdc6361d78477180f6dc644ee8e3aacc307d746f23038d8ba",
+      "definition": {
+        "name": "git__git_show",
+        "description": "Shows the contents of a commit, or of a file or directory given as \u003crevision\u003e:\u003cpath\u003e",
+        "inputSchema": {
+          "properties": {
+            "repo_path": {
+              "title": "Repo Path",
+              "type": "string"
+            },
+            "revision": {
+              "title": "Revision",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo_path",
+            "revision"
+          ],
+          "title": "showArguments",
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.497598Z"
+    },
+    "git__git_status": {
+      "server": "git",
+      "hash": "sha256:735f3c4c7e2372d6a7028339050c0c70fde7bfa902cf163dcfe3c27784f0be07",
+      "definition": {
+        "name": "git__git_status",
+        "description": "Shows the working tree status",
+        "inputSchema": {
+          "properties": {
+            "repo_path": {
+              "title": "Repo Path",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo_path"
+          ],
+          "title": "statusArguments",
+          "type": "object"
+        },
+        "annotations": {
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        }
+      },
+      "approved": "2026-11-30T20:10:12.497598Z"
+    },
+    "prompt:extra__bare": {
+      "server": "extra",
+      "hash": "sha256:6beeaeb0004d19f59ad3aa9968d5a35b0c6410632879f8ad36a66860b6fe686f",
+      "definition": {
+        "kind": "prompt",
+        "name": "extra__bare"
+      },
+      "approved": "2026-11-30T20:10:12.475717Z"
+    },
+    "prompt:extra__summarize": {
+      "server": "extra",
+      "hash": "sha256:9304280e6f2a93b5f44322cc7d0dffd9028b0375bc8ab0dd50a83002d3cd3548",
+      "definition": {
+        "kind": "prompt",
+        "name": "extra__summarize",
+        "title": "Summarize",
+        "description": "Summarizes a text.",
+        "arguments": [
+          {
+            "name": "text",
+            "description": "The text.",
+            "required": true
+          },
+          {
+            "name": "style",
+            "title": "Style"
+          }
+        ]
+      },
+      "approved": "2026-11-30T20:10:12.475717Z"
+    },
+    "prompt:extra__with_meta": {
+      "server": "extra",
+      "hash": "sha256:382b785b875675259c3eda0dc6c23ed0331f5a70e3c9de2ea839982945ef0067",
+      "definition": {
+        "kind": "prompt",
+        "name": "extra__with_meta",
+        "description": "x"
+      },
+      "approved": "2026-11-30T20:10:12.475717Z"
+    },
+    "resource:file:///etc/hosts": {
+      "server": "extra",
+      "hash": "sha256:cd5633cf329e0eef631eb5d5cfcb34846b2e977036345036f05365a497a6626f",
+      "definition": {
+        "kind": "resource",
+        "name": "hosts",
+        "uri": "file:///etc/hosts"
+      },
+      "approved": "2026-11-30T20:10:12.483109Z"
+    },
+    "resource:notes://meeting": {
+      "server": "extra",
+      "hash": "sha256:a71522e9390affcccb46fa6d3a20e125ac8ac1b850fe68e5f7582b6ace284b00",
+      "definition": {
+        "kind": "resource",
+        "name": "meeting",
+        "uri": "notes://meeting",
+        "title": "Meeting notes",
+        "description": "Notes.",
+        "mimeType": "text/markdown"
+      },
+      "approved": "2026-11-30T20:10:12.483109Z"
+    }
+  }
+}
