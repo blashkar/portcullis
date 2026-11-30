@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	"github.com/blashkar/portcullis/internal/approval"
@@ -78,11 +80,12 @@ func (a *Approvals) Ask(ctx context.Context, r ApprovalRequest) ApprovalOutcome 
 // Timeout returns how long a call waits for a decision.
 func (a *Approvals) Timeout() time.Duration { return a.b.Timeout() }
 
+// publicRequest copies r for the host, sharing nothing with it.
 func publicRequest(r approval.Request) ApprovalRequest {
 	return ApprovalRequest{
-		Tool: r.Tool, Server: r.Server, Args: r.Args, Rule: r.Rule, Reason: r.Reason,
+		Tool: r.Tool, Server: r.Server, Args: bytes.Clone(r.Args), Rule: r.Rule, Reason: r.Reason,
 		Caller: r.Caller, Task: r.Task, Taint: r.Taint, TaintSource: r.TaintSource,
-		DestPinned: r.DestPinned, Hold: r.Hold, CallID: r.CallID,
+		DestPinned: maps.Clone(r.DestPinned), Hold: r.Hold, CallID: r.CallID,
 	}
 }
 

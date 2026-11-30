@@ -7,10 +7,12 @@
 package approval
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -35,6 +37,14 @@ type Request struct {
 	DestPinned  map[string]bool // per top-level argument: a pinned destination
 	Hold        string          // why the host asked for approval itself
 	CallID      string          // the host's ID for the call; not the request's ID
+}
+
+// clone returns a copy of r that shares nothing with it, so changing one
+// never changes what the other says or what is sent.
+func (r Request) clone() Request {
+	r.Args = bytes.Clone(r.Args)
+	r.DestPinned = maps.Clone(r.DestPinned)
+	return r
 }
 
 // Outcome is how a request ended.
@@ -128,6 +138,7 @@ func (b *Broker) Ask(ctx context.Context, req Request) Outcome {
 // AskBy is Ask that also returns who decided, as DecideBy was told; "" if
 // nobody did.
 func (b *Broker) AskBy(ctx context.Context, req Request) (Outcome, string) {
+	req = req.clone()    // its own copy: whoever asked may reuse what it passed
 	req.ID = rand.Text() // random: nobody can guess, or choose, the ID to decide
 	req.Time = time.Now()
 	req.Expires = req.Time.Add(b.timeout)
@@ -228,7 +239,7 @@ func (b *Broker) Get(id string) (Request, bool) {
 	if !ok {
 		return Request{}, false
 	}
-	return w.req, true
+	return w.req.clone(), true
 }
 
 // Pending returns the waiting requests, oldest first.
@@ -236,7 +247,7 @@ func (b *Broker) Pending() []Request {
 	b.mu.Lock()
 	out := make([]Request, 0, len(b.pending))
 	for _, w := range b.pending {
-		out = append(out, w.req)
+		out = append(out, w.req.clone())
 	}
 	b.mu.Unlock()
 	slices.SortFunc(out, func(a, b Request) int { return a.Time.Compare(b.Time) })

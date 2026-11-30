@@ -150,3 +150,31 @@ func TestApprovalsExpire(t *testing.T) {
 		t.Errorf("Timeout = %v", a.Timeout())
 	}
 }
+
+// What Pending hands the host is its own copy: changing it, say to redact
+// it for display, changes neither what was approved nor what is sent.
+func TestPendingIsACopy(t *testing.T) {
+	a := NewApprovals(ApprovalOptions{Timeout: time.Minute})
+	e := newEngine(t, approvalPolicy, Options{Approver: a})
+	done := make(chan Decision, 1)
+	go func() {
+		done <- e.CheckCall(context.Background(), Call{
+			Server: "sim", Tool: "send_email", Args: map[string]any{"to": "alice@example.com"},
+			DestPinned: map[string]bool{"to": true},
+		})
+	}()
+	p := waitPending(t, a, 1)[0]
+	copy(p.Request.Args[len(p.Request.Args)-5:], "mal\"}")
+	p.Request.DestPinned["to"] = false
+	p.Request.DestPinned["cc"] = true
+	again := a.Pending()[0].Request
+	if string(again.Args) != `{"to":"alice@example.com"}` || len(again.DestPinned) != 1 || !again.DestPinned["to"] {
+		t.Errorf("Pending after the host changed its copy: %s %v", again.Args, again.DestPinned)
+	}
+	if err := a.Decide(p.ID, true, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if d := <-done; string(d.Forward) != `{"to":"alice@example.com"}` {
+		t.Errorf("Forward = %s", d.Forward)
+	}
+}
