@@ -324,6 +324,7 @@ A server's first run is the only time it's trusted on sight. Everything it offer
 - A server is known by its name in the config, so renaming one gives it a new first run.
 - A server that offers nothing on its first run leaves nothing in the pin file, so its next run counts as its first.
 - If a server's first run fails partway, say its prompts were listed but its resources weren't, what wasn't listed is held as new on the next run. Approve it with `portcullis pin approve`.
+- Whoever can write `portcullis.pins.json` approves definitions, and serve picks up changes to it while it runs. Keep it where the agent and the servers can't write, as you would the config.
 
 Prompts and resources are pinned the same way, since a client can show the model their descriptions too. A server could offer a harmless `summarize` prompt, then change it to ask the user for a GitHub token in a new argument. In the pin file and the `portcullis pin` commands, a prompt goes by `prompt:<name>`, such as `prompt:docs__summarize`, and a resource by `resource:<uri>`, such as `resource:notes://meeting`. A held prompt fails `prompts/get` and a held resource fails `resources/read`, both with the same error code. They're recorded with the same `definition/...` audit methods, under those names. (Before this, these methods were named `tool/...`. Events recorded under the old names read back under the new ones, and `--method` finds both. Rows aren't rewritten, so a query run directly against the SQLite file still sees the old names on older rows.)
 
@@ -587,6 +588,30 @@ For `wrap`, the single-server mode:
 - **Bounded memory.** The line reader enforces the size limit while reading, so a misbehaving peer can't make portcullis buffer an endless line.
 - **Clean shutdown**, as the MCP spec describes for stdio: when the client hangs up, portcullis closes the server's stdin, then sends SIGTERM, then SIGKILL, waiting `--shutdown-grace` between steps. A SIGTERM to portcullis is passed on to the server. portcullis exits with the server's exit code.
 - **stdout is protocol only.** Logs go to stderr or a file, never to stdout, where the client expects only JSON-RPC.
+
+## Embedding the checks: the engine package
+
+A program that already speaks MCP, such as an agent gateway, can run portcullis's checks in its own process with the [`engine`](engine) package, instead of putting `portcullis serve` in front of its servers. It is the same code the binary runs. The program keeps its own transport, parsing and audit log. The API is v0, so a minor version may change it; CI lists every change to it since the last release tag (`make apidiff`).
+
+```go
+cfg, _ := engine.Load("checks.yaml") // only the policy, pins, scan, redact and inject sections
+e, _ := engine.New(cfg, engine.Options{Approver: myApprover})
+defer e.Close()
+
+d := e.CheckCall(ctx, engine.Call{Server: "sim", Tool: "send_email", Args: args})
+if !d.Allowed { /* return d.Error to the agent */ }
+// forward d.Forward, the arguments exactly as checked, not args
+
+out, rd := e.ScreenResult(ctx, call, result) // send out, whatever rd says
+results := e.CheckDefinitions(ctx, "sim", tools) // offer only the ones with Offered set
+```
+
+- **Values in, values out.** Arguments and results are JSON the host has already decoded, with `json.Decoder.UseNumber` so numbers stay exact. `CheckCall` copies the arguments and returns the encoding of exactly what it checked, in `Decision.Forward`. Forwarding that, rather than re-encoding the host's own map, is what guarantees the server gets what the policy saw.
+- **Results are rebuilt from what was checked.** `ScreenResult` always returns the value to send: the content, structured content and error flag, redacted, with a warning in front in warn mode. Other fields, `_meta` included, are dropped, because nothing checked them. A result that is withheld as an injection, or that can't be read as a tool result, comes back as an error result saying so.
+- **Everything is returned.** Each `Decision` carries a `Code` from a fixed set (`engine.Codes()`, such as `policy.deny`, `pin.rug_pull_hold` or `inject.blocked`), plus the rule, the findings and the arguments as checked, redacted and cut to 64 KiB. A host records these in its own audit log. The engine writes no log of its own, so a host can't lose records by leaving something out. `AuditWithheld` is what was withheld, for that log only: never forward it.
+- **First runs.** With `new_tools: hold-after-first`, whether a listing is a server's first run is decided from the pin file, the first time `CheckDefinitions` sees the server. A host can't make a later listing count as one.
+- **A reviewed pin file.** `engine.ReadOnlyPins(path)` uses a pin file the engine never writes, so it can live on a read-only filesystem. Nothing is pinned on first sight: a tool the file doesn't approve, or whose definition changed, is held. The file is read again when it changes. A version that can't be read, such as one caught halfway through being replaced, is ignored, and what was approved before stays approved. `Options.OnPinsChanged` tells the host to list tools again. Whoever can write the pin file approves tool definitions, so protect it as you would the policy.
+- **Not in the engine yet:** the guard model (the engine checks with the patterns only, and refuses a config that turns the guard on), and checks on prompts and resources, which the binary still runs.
 
 ## Roadmap
 

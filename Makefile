@@ -1,6 +1,6 @@
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test fuzz lint vuln fmt clean
+.PHONY: build test fuzz lint vuln fmt clean apidiff
 
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/portcullis ./cmd/portcullis
@@ -30,6 +30,20 @@ vuln:
 
 fmt:
 	golangci-lint fmt
+
+# Changes to the engine package's API since APIDIFF_BASE, by default the
+# last release tag. The API is v0, so a change may break callers; this makes
+# every change visible.
+APIDIFF := go run golang.org/x/exp/cmd/apidiff@v0.0.0-20261014143641-f0251eb4aa3e
+APIDIFF_BASE ?= $(shell git describe --tags --abbrev=0 --match 'v*' 2>/dev/null)
+apidiff:
+	@if [ -z "$(APIDIFF_BASE)" ]; then echo "apidiff: no release tag to compare with"; exit 0; fi; \
+	dir=$$(mktemp -d) && trap 'git worktree remove --force "$$dir/base" >/dev/null 2>&1; rm -rf "$$dir"' EXIT && \
+	git worktree add --detach "$$dir/base" "$(APIDIFF_BASE)" >/dev/null 2>&1 && \
+	if [ ! -d "$$dir/base/engine" ]; then echo "apidiff: $(APIDIFF_BASE) has no engine package"; exit 0; fi; \
+	(cd "$$dir/base" && $(APIDIFF) -w "$$dir/base.api" github.com/blashkar/portcullis/engine) && \
+	$(APIDIFF) -w "$$dir/head.api" github.com/blashkar/portcullis/engine && \
+	echo "engine API changes since $(APIDIFF_BASE):" && $(APIDIFF) "$$dir/base.api" "$$dir/head.api"
 
 clean:
 	rm -rf bin

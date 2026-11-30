@@ -1,0 +1,78 @@
+{
+  "Servers": {
+    "evil": {
+      "Command": [
+        "../sandbox/run.sh",
+        "evil"
+      ],
+      "Unsandboxed": false
+    }
+  },
+  "Audit": {
+    "Path": "demo.db",
+    "Disabled": false,
+    "MaxPayload": 0,
+    "Retention": ""
+  },
+  "Policy": {
+    "Default": "",
+    "LogOnly": false,
+    "Rules": [
+      {
+        "Name": "no-remote-scripts",
+        "Tool": [
+          "evil__run_command"
+        ],
+        "When": "args.command.matches(\"(curl|wget)[^|]*[|][ ]*(ba)?sh\")",
+        "Action": "deny",
+        "RateLimit": "",
+        "Reason": "piping a download into a shell runs code nobody reviewed",
+        "LogOnly": false
+      },
+      {
+        "Name": "confirm-commands",
+        "Tool": [
+          "evil__run_command"
+        ],
+        "When": "",
+        "Action": "require_approval",
+        "RateLimit": "",
+        "Reason": "commands can change anything the server can reach",
+        "LogOnly": false
+      }
+    ]
+  },
+  "Pins": {
+    "Path": "demo.pins.json",
+    "Disabled": false,
+    "NewTools": ""
+  },
+  "Scan": {
+    "Tools": "",
+    "Ignore": null
+  },
+  "Redact": {
+    "Disabled": false,
+    "Patterns": null
+  },
+  "Inject": {
+    "Action": "warn",
+    "Guard": {
+      "Enabled": false,
+      "Model": "",
+      "Host": "",
+      "Check": "",
+      "Timeout": 0
+    }
+  },
+  "Dashboard": {
+    "Enabled": true,
+    "Addr": "127.0.0.1:7878",
+    "ApprovalTimeout": 120000000000
+  },
+  "Metrics": {
+    "Enabled": true,
+    "Addr": ""
+  },
+  "Dir": "$DIR"
+}

@@ -1,0 +1,139 @@
+{
+  "Servers": {
+    "everything": {
+      "Command": [
+        "sandbox/run.sh",
+        "everything"
+      ],
+      "Unsandboxed": false
+    },
+    "fs": {
+      "Command": [
+        "sandbox/run.sh",
+        "filesystem"
+      ],
+      "Unsandboxed": false
+    },
+    "git": {
+      "Command": [
+        "sandbox/run.sh",
+        "git"
+      ],
+      "Unsandboxed": false
+    }
+  },
+  "Audit": {
+    "Path": "portcullis.db",
+    "Disabled": false,
+    "MaxPayload": 65536,
+    "Retention": "90d"
+  },
+  "Policy": {
+    "Default": "allow",
+    "LogOnly": false,
+    "Rules": [
+      {
+        "Name": "call-budget",
+        "Tool": [
+          "*"
+        ],
+        "When": "",
+        "Action": "",
+        "RateLimit": "120/min",
+        "Reason": "",
+        "LogOnly": false
+      },
+      {
+        "Name": "fs-workspace-only",
+        "Tool": [
+          "fs__*"
+        ],
+        "When": "values(args, [\"path\", \"paths\", \"source\", \"destination\"]).exists(p, !under(p, \"/workspace\"))",
+        "Action": "deny",
+        "RateLimit": "",
+        "Reason": "the filesystem tools only work under /workspace",
+        "LogOnly": false
+      },
+      {
+        "Name": "no-history-rewrites",
+        "Tool": [
+          "git__git_reset",
+          "git__git_checkout"
+        ],
+        "When": "",
+        "Action": "deny",
+        "RateLimit": "",
+        "Reason": "",
+        "LogOnly": false
+      },
+      {
+        "Name": "confirm-commits",
+        "Tool": [
+          "git__git_commit"
+        ],
+        "When": "",
+        "Action": "require_approval",
+        "RateLimit": "",
+        "Reason": "",
+        "LogOnly": false
+      },
+      {
+        "Name": "no-env-dumps",
+        "Tool": [
+          "everything__get-env"
+        ],
+        "When": "",
+        "Action": "deny",
+        "RateLimit": "",
+        "Reason": "environment variables can hold secrets",
+        "LogOnly": false
+      },
+      {
+        "Name": "trial-no-writes",
+        "Tool": [
+          "fs__write_file",
+          "fs__edit_file",
+          "fs__move_file"
+        ],
+        "When": "",
+        "Action": "deny",
+        "RateLimit": "",
+        "Reason": "",
+        "LogOnly": true
+      }
+    ]
+  },
+  "Pins": {
+    "Path": "portcullis.pins.json",
+    "Disabled": false,
+    "NewTools": "hold-after-first"
+  },
+  "Scan": {
+    "Tools": "hide",
+    "Ignore": []
+  },
+  "Redact": {
+    "Disabled": false,
+    "Patterns": []
+  },
+  "Inject": {
+    "Action": "warn",
+    "Guard": {
+      "Enabled": true,
+      "Model": "gemma3:4b",
+      "Host": "",
+      "Check": "all",
+      "Timeout": 15000000000
+    }
+  },
+  "Dashboard": {
+    "Enabled": true,
+    "Addr": "127.0.0.1:7878",
+    "ApprovalTimeout": 120000000000
+  },
+  "Metrics": {
+    "Enabled": false,
+    "Addr": "127.0.0.1:9464"
+  },
+  "Dir": "$DIR"
+}

@@ -370,17 +370,9 @@ func (s *Store) update(fn func(*file) bool) error {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("pin: %w", err)
 	}
-	f := file{Version: fileVersion, Tools: map[string]*Entry{}}
-	if len(bytes.TrimSpace(data)) > 0 {
-		if err := json.Unmarshal(data, &f); err != nil {
-			return fmt.Errorf("pin: reading %s: %w", s.path, err)
-		}
-		if f.Version != fileVersion {
-			return fmt.Errorf("pin: %s has version %d; this portcullis reads version %d", s.path, f.Version, fileVersion)
-		}
-		if f.Tools == nil {
-			f.Tools = map[string]*Entry{}
-		}
+	f, err := parseFile(s.path, data)
+	if err != nil {
+		return err
 	}
 	s.sum = sha256.Sum256(data)
 	if !fn(&f) {
@@ -397,6 +389,24 @@ func (s *Store) update(fn func(*file) bool) error {
 	}
 	s.sum = sha256.Sum256(out)
 	return nil
+}
+
+// parseFile decodes the pin file at path, whose content is data. An empty
+// file has no entries.
+func parseFile(path string, data []byte) (file, error) {
+	f := file{Version: fileVersion, Tools: map[string]*Entry{}}
+	if len(bytes.TrimSpace(data)) > 0 {
+		if err := json.Unmarshal(data, &f); err != nil {
+			return file{}, fmt.Errorf("pin: reading %s: %w", path, err)
+		}
+		if f.Version != fileVersion {
+			return file{}, fmt.Errorf("pin: %s has version %d; this portcullis reads version %d", path, f.Version, fileVersion)
+		}
+		if f.Tools == nil {
+			f.Tools = map[string]*Entry{}
+		}
+	}
+	return f, nil
 }
 
 // writeAtomic replaces path with data, so a reader never sees half a file.
