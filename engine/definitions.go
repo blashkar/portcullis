@@ -5,10 +5,9 @@ import (
 	"encoding/json"
 	"slices"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/blashkar/portcullis/internal/config"
 	"github.com/blashkar/portcullis/internal/core"
+	"github.com/blashkar/portcullis/internal/model"
 	"github.com/blashkar/portcullis/internal/pin"
 	"github.com/blashkar/portcullis/internal/scan"
 )
@@ -38,7 +37,7 @@ func (e *Engine) CheckDefinitions(_ context.Context, server string, tools []map[
 	out := make([]DefinitionResult, len(tools))
 	defer func() { e.recordListing(server, out) }()
 	offered := map[string]core.Offering{}
-	typed := map[string]*mcp.Tool{}
+	typed := map[string]*model.Tool{}
 	index := map[string]int{}
 	var names []string
 	// A name listed more than once is held every time: a server could list
@@ -170,13 +169,14 @@ func (e *Engine) setNames(server string, names []string) []string {
 	return others
 }
 
-// toTool decodes a tool definition as the SDK's type, through its JSON.
-func toTool(raw map[string]any) (*mcp.Tool, error) {
+// toTool decodes a tool definition, through its JSON. Numbers in the
+// schemas come out as float64, as pin.HashFormat hashes them.
+func toTool(raw map[string]any) (*model.Tool, error) {
 	b, err := json.Marshal(raw)
 	if err != nil {
 		return nil, err
 	}
-	var t mcp.Tool
+	var t model.Tool
 	if err := json.Unmarshal(b, &t); err != nil {
 		return nil, err
 	}

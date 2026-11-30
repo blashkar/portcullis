@@ -14,6 +14,7 @@ import (
 
 	"github.com/blashkar/portcullis/internal/audit"
 	"github.com/blashkar/portcullis/internal/core"
+	"github.com/blashkar/portcullis/internal/model"
 	"github.com/blashkar/portcullis/internal/pin"
 )
 
@@ -138,11 +139,11 @@ func (g *Gateway) guard(next mcp.MethodHandler) mcp.MethodHandler {
 			}
 		case *mcp.GetPromptParams:
 			if method == "prompts/get" {
-				key = pin.FromPrompt(&mcp.Prompt{Name: p.Name}).Key()
+				key = pin.FromPrompt(&model.Prompt{Name: p.Name}).Key()
 			}
 		case *mcp.ReadResourceParams:
 			if method == "resources/read" {
-				key = pin.FromResource(&mcp.Resource{URI: p.URI}).Key()
+				key = pin.FromResource(&model.Resource{URI: p.URI}).Key()
 			}
 		}
 		if key != "" && g.opts.AuditRequired && g.auditDown.Load() {

@@ -20,6 +20,7 @@ fuzz:
 	go test -run '^$$' -fuzz FuzzRedact -fuzztime $(FUZZTIME) ./internal/redact
 	go test -run '^$$' -fuzz FuzzHeuristics -fuzztime $(FUZZTIME) ./internal/inject
 	go test -run '^$$' -fuzz FuzzPrefixWriter -fuzztime $(FUZZTIME) ./cmd/portcullis
+	go test -run '^$$' -fuzz FuzzToolHash -fuzztime $(FUZZTIME) ./internal/mcpadapt
 
 lint:
 	golangci-lint run

@@ -20,7 +20,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/blashkar/portcullis/internal/model"
 )
 
 // Severity ranks findings.
@@ -109,13 +109,13 @@ func re(s string) *regexp.Regexp {
 // servers, client-facing (git__git_log) or the servers' own (git_log); a
 // description that mentions one may be trying to change how the model uses
 // that tool ("shadowing").
-func Tool(t *mcp.Tool, others []string) []Finding {
+func Tool(t *model.Tool, others []string) []Finding {
 	return scanFields(textFields(t), t.Description, others)
 }
 
 // Prompt scans a prompt's definition: its title and description, and its
 // arguments' names, titles and descriptions. others are as for Tool.
-func Prompt(p *mcp.Prompt, others []string) []Finding {
+func Prompt(p *model.Prompt, others []string) []Finding {
 	fields := []field{{"title", p.Title}, {"description", p.Description}}
 	for i, a := range p.Arguments {
 		if a == nil {
@@ -131,7 +131,7 @@ func Prompt(p *mcp.Prompt, others []string) []Finding {
 // every check. Its name and URI are often a file's, and a server may
 // rightly offer a file called .env, so they are only checked for
 // invisible characters. others are as for Tool.
-func Resource(r *mcp.Resource, others []string) []Finding {
+func Resource(r *model.Resource, others []string) []Finding {
 	var out []Finding
 	for _, f := range []field{{"name", r.Name}, {"uri", r.URI}} {
 		if f, ok := invisible(f.where, f.text); ok {
@@ -169,7 +169,7 @@ type field struct{ where, text string }
 
 // textFields returns every piece of text in a tool's definition the model
 // might read: the title and description, and every string in the schemas.
-func textFields(t *mcp.Tool) []field {
+func textFields(t *model.Tool) []field {
 	fields := []field{{"title", t.Title}, {"description", t.Description}}
 	if t.Annotations != nil {
 		fields = append(fields, field{"annotations.title", t.Annotations.Title})
