@@ -101,6 +101,13 @@ type Options struct {
 	// every caller together (per: global, or no per), so one caller can't
 	// use up another's budget. New fails, naming the rule.
 	RequireScopedLimits bool
+	// RequireApproverForApprovalRules refuses a config with an enforced
+	// require_approval rule when there's no Approver: New fails, naming the
+	// rule, rather than every such call being refused at runtime
+	// (CodeApprovalUnavailable). log_only rules are ignored, since they
+	// don't enforce. A Call.Hold can't be checked at startup: with no
+	// Approver, a held call is still refused when it's made.
+	RequireApproverForApprovalRules bool
 }
 
 // DefaultPinPoll is how often the pin file is checked for changes.
@@ -156,6 +163,9 @@ func New(cfg *Config, opts Options) (*Engine, error) {
 	pol, err := c.CompilePolicy()
 	if err != nil {
 		return nil, err
+	}
+	if rule := pol.ApprovalRule(); opts.RequireApproverForApprovalRules && opts.Approver == nil && rule != "" {
+		return nil, fmt.Errorf("engine: policy rule %q needs a person's approval, but there is no Approver (Options.RequireApproverForApprovalRules)", rule)
 	}
 	redactor, err := c.Redactor()
 	if err != nil {

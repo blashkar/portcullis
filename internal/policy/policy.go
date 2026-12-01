@@ -389,15 +389,22 @@ func (p *Policy) RulesFor(tool string) ([]RuleInfo, Action) {
 // NeedsApproval reports whether any enforced rule asks for a person's
 // approval.
 func (p *Policy) NeedsApproval() bool {
+	return p.ApprovalRule() != ""
+}
+
+// ApprovalRule returns the name of the first enforced rule that asks for a
+// person's approval, or "" if none does. log_only rules, and a log_only
+// policy, never ask.
+func (p *Policy) ApprovalRule() string {
 	if p == nil || p.logOnly {
-		return false
+		return ""
 	}
 	for _, r := range p.rules {
 		if r.action == RequireApproval && !r.logOnly {
-			return true
+			return r.name
 		}
 	}
-	return false
+	return ""
 }
 
 // Unused returns the names of the rules whose tool patterns match none of
