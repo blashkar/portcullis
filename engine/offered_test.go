@@ -184,3 +184,34 @@ func TestHeldDuringTheApprovalWait(t *testing.T) {
 		t.Errorf("the approval isn't recorded: %+v", d.Approval)
 	}
 }
+
+func TestRequireApproverForApprovalRules(t *testing.T) {
+	approval := "policy:\n  rules:\n    - {name: sends, tool: send, action: require_approval}\n"
+	for _, c := range []struct {
+		name     string
+		yml      string
+		require  bool
+		approver Approver
+		ok       bool
+	}{
+		{"refused without an Approver", approval, true, nil, false},
+		{"accepted with an Approver", approval, true, NewApprovals(ApprovalOptions{}), true},
+		{"accepted with the option unset", approval, false, nil, true},
+		{"a log_only rule doesn't ask", "policy:\n  rules:\n    - {name: sends, tool: send, action: require_approval, log_only: true}\n", true, nil, true},
+		{"a log_only policy doesn't ask", "policy:\n  log_only: true\n  rules:\n    - {name: sends, tool: send, action: require_approval}\n", true, nil, true},
+		{"no approval rules", "policy:\n  rules:\n    - {name: no, tool: x, action: deny}\n", true, nil, true},
+		{"no policy", "", true, nil, true},
+	} {
+		cfg, err := Parse([]byte(c.yml), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := New(cfg, Options{RequireApproverForApprovalRules: c.require, Approver: c.approver, PinPoll: -1})
+		if e != nil {
+			_ = e.Close()
+		}
+		if (err == nil) != c.ok || (err != nil && !strings.Contains(err.Error(), `"sends"`)) {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+}
