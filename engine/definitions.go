@@ -3,7 +3,10 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"slices"
+	"strings"
 
 	"github.com/blashkar/portcullis/internal/config"
 	"github.com/blashkar/portcullis/internal/core"
@@ -21,9 +24,16 @@ type DefinitionResult struct {
 	Code     Code
 	Reason   string   // why it is held, for people
 	Findings []string // what the scanner found
-	// Definition is the definition as checked, as JSON, for the host's
-	// record. It comes from the server: don't show it to a model.
+	// Definition is the definition as checked and pinned, as JSON, for the
+	// host's record. Its name carries the server's prefix.
 	Definition string
+	// Tool is the tool to offer, when Offered: the definition as checked,
+	// with the server's name for it, and only the fields portcullis checked
+	// (name, title, description, inputSchema, outputSchema, annotations).
+	// Offer this, never the server's own definition: fields portcullis
+	// doesn't read, _meta and icons included, could carry text past the
+	// checks. Numbers in the schemas are float64, as they were checked.
+	Tool map[string]any
 }
 
 // CheckDefinitions pins and scans the tools a server lists, each as
@@ -57,6 +67,9 @@ func (e *Engine) CheckDefinitions(_ context.Context, server string, tools []map[
 	}
 	for i, raw := range tools {
 		t, err := toTool(raw)
+		if err == nil {
+			err = foldedKeys(raw)
+		}
 		if err == nil && !validObjectSchema(t.InputSchema) {
 			err = errorString("its input schema isn't an object schema")
 		}
@@ -79,7 +92,9 @@ func (e *Engine) CheckDefinitions(_ context.Context, server string, tools []map[
 		}
 		names = append(names, name, t.Name)
 		index[key], typed[key] = i, t
-		out[i] = DefinitionResult{Name: name, Definition: string(mustJSON(def))}
+		offer := *t
+		offer.Name = name
+		out[i] = DefinitionResult{Name: name, Definition: string(mustJSON(def)), Tool: toMap(&offer)}
 		offered[key] = core.Offering{Def: def}
 	}
 	others := e.setNames(server, names)
@@ -191,6 +206,53 @@ func toTool(raw map[string]any) (*model.Tool, error) {
 func validObjectSchema(s any) bool {
 	m, ok := s.(map[string]any)
 	return ok && m["type"] == "object"
+}
+
+// Fields of a tool and of its annotations, by their exact names.
+var (
+	toolFields       = []string{"name", "title", "description", "inputSchema", "outputSchema", "annotations", "_meta", "icons"}
+	annotationFields = []string{"destructiveHint", "idempotentHint", "openWorldHint", "readOnlyHint", "title"}
+)
+
+// foldedKeys refuses a tool with keys that are equal under case folding
+// but not identical, at its top level and in its annotations: JSON
+// decoding matches field names regardless of case, so of "description"
+// and "DESCRIPTION" only one would be checked, and a server could hide
+// text in the other.
+func foldedKeys(raw map[string]any) error {
+	if err := checkFolded(raw, toolFields); err != nil {
+		return err
+	}
+	if a, ok := raw["annotations"].(map[string]any); ok {
+		if err := checkFolded(a, annotationFields); err != nil {
+			return fmt.Errorf("annotations: %w", err)
+		}
+	}
+	return nil
+}
+
+func checkFolded(m map[string]any, known []string) error {
+	keys := slices.Sorted(maps.Keys(m))
+	for i, k := range keys {
+		for _, f := range known {
+			if k != f && strings.EqualFold(k, f) {
+				return fmt.Errorf("the key %q is %q in another case", k, f)
+			}
+		}
+		for _, other := range keys[i+1:] {
+			if strings.EqualFold(k, other) {
+				return fmt.Errorf("the keys %q and %q differ only in case", k, other)
+			}
+		}
+	}
+	return nil
+}
+
+// toMap returns v as decoded JSON.
+func toMap(v any) map[string]any {
+	var m map[string]any
+	_ = json.Unmarshal(mustJSON(v), &m)
+	return m
 }
 
 func mustJSON(v any) []byte {

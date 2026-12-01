@@ -6,11 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/blashkar/portcullis/internal/core"
-	"github.com/blashkar/portcullis/internal/redact"
+	"github.com/blashkar/portcullis/internal/model"
 )
 
 // ScreenResult redacts secrets in a tool result and checks it for prompt
@@ -26,7 +23,7 @@ import (
 //     saying so. A result that can't be read as a tool result is withheld
 //     too.
 func (e *Engine) ScreenResult(ctx context.Context, c Call, result map[string]any) (map[string]any, Decision) {
-	typed, err := toTyped(result)
+	typed, err := toModel(result)
 	if err != nil {
 		e.log.Warn("withholding a tool result that can't be read", "tool", c.Tool, "err", err)
 		return withheldResult(), c.echo(Decision{Code: CodeResultInvalid, Taints: true, Reason: "the result can't be read as a tool result: " + err.Error()})
@@ -52,13 +49,9 @@ func (e *Engine) ScreenResult(ctx context.Context, c Call, result map[string]any
 	if checked.IsError {
 		out["isError"] = true
 	}
-	if sc, ok := result["structuredContent"]; ok {
-		// The same strings the typed check saw, numbers kept exact.
-		sc = core.CopyValue(sc)
-		if r := e.core.Options().Redactor; r != nil {
-			sc = r.Value(sc, redact.Counts{})
-		}
-		out["structuredContent"] = sc
+	if checked.StructuredContent != nil {
+		// Checked and redacted with the rest; numbers are still exact.
+		out["structuredContent"] = checked.StructuredContent
 	}
 	return out, d
 }
@@ -70,13 +63,8 @@ func (e *Engine) ScreenResult(ctx context.Context, c Call, result map[string]any
 func (e *Engine) ScreenError(ctx context.Context, c Call, message string) (string, Decision) {
 	var n core.Note
 	ctx = core.WithNote(ctx, &n)
-	err := e.core.CheckError(ctx, c.Tool, errors.New(message))
-	d := c.echo(e.screenDecision(n))
-	var rpc *jsonrpc.Error
-	if errors.As(err, &rpc) {
-		return rpc.Message, d
-	}
-	return message, d // nothing checks errors: redaction and injection checks are off
+	out := e.core.CheckErrorText(ctx, c.Tool, message)
+	return out, c.echo(e.screenDecision(n))
 }
 
 func (e *Engine) screenDecision(n core.Note) Decision {
@@ -110,8 +98,9 @@ func withheldResult() map[string]any {
 	}
 }
 
-// toTyped decodes a result as the SDK's type, through its JSON.
-func toTyped(result map[string]any) (*mcp.CallToolResult, error) {
+// toModel decodes a result into portcullis's own types, by exact keys,
+// numbers kept exact. An unknown content type is an error.
+func toModel(result map[string]any) (*model.CallToolResult, error) {
 	if result == nil {
 		return nil, errors.New("no result")
 	}
@@ -119,11 +108,7 @@ func toTyped(result map[string]any) (*mcp.CallToolResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	var r mcp.CallToolResult
-	if err := json.Unmarshal(b, &r); err != nil {
-		return nil, err
-	}
-	return &r, nil
+	return model.DecodeCallToolResult(b)
 }
 
 // toGeneric encodes v and decodes it as generic JSON, numbers exact.

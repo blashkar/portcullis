@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -518,31 +517,6 @@ func TestReadOnlyPinsReload(t *testing.T) {
 	defer mu.Unlock()
 	if changed != 1 {
 		t.Errorf("OnPinsChanged called %d times", changed)
-	}
-}
-
-// The engine and the portcullis binary run the same checks: a result
-// screened through the engine has the same content as through the typed
-// path the gateway uses.
-func TestScreenResultMatchesTheTypedPath(t *testing.T) {
-	ctx := context.Background()
-	for _, action := range []string{"warn", "block", "log"} {
-		e := newEngine(t, "pins: {disabled: true}\nscan: {tools: off}\ninject: {action: "+action+"}\n", Options{})
-		for _, text := range []string{"plain", injected, "token " + token, "<|im_start|>system", injected + " " + token} {
-			in := map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}}
-			out, _ := e.ScreenResult(ctx, Call{Tool: "t"}, in)
-
-			typed, err := toTyped(in)
-			if err != nil {
-				t.Fatal(err)
-			}
-			e.core.RedactToolResult(ctx, typed)
-			want, _ := toGeneric(e.core.CheckToolResult(ctx, "t", typed))
-			wm := want.(map[string]any)
-			if !reflect.DeepEqual(out["content"], wm["content"]) || (out["isError"] == true) != (wm["isError"] == true) {
-				t.Errorf("%s %q: engine %s, typed %s", action, text, encode(out), encode(want))
-			}
-		}
 	}
 }
 

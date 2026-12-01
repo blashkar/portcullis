@@ -3,16 +3,13 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
 	"github.com/blashkar/portcullis/internal/inject"
+	"github.com/blashkar/portcullis/internal/model"
 	"github.com/blashkar/portcullis/internal/redact"
 )
 
@@ -52,7 +49,7 @@ const (
 )
 
 // CheckToolResult checks a tool result for prompt injection and acts on it.
-func (k *Core) CheckToolResult(ctx context.Context, tool string, res *mcp.CallToolResult) *mcp.CallToolResult {
+func (k *Core) CheckToolResult(ctx context.Context, tool string, res *model.CallToolResult) *model.CallToolResult {
 	d := k.opts.Inject.Detector
 	if d == nil || res == nil {
 		return res
@@ -65,18 +62,18 @@ func (k *Core) CheckToolResult(ctx context.Context, tool string, res *mcp.CallTo
 	switch k.opts.Inject.Action {
 	case InjectBlock:
 		k.noteWithheld(ctx, res)
-		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: InjectWithheld}}}
+		return &model.CallToolResult{IsError: true, Content: []model.Content{&model.TextContent{Text: InjectWithheld}}}
 	case InjectLog:
 		return res
 	default:
-		res.Content = append([]mcp.Content{&mcp.TextContent{Text: InjectWarning}}, res.Content...)
+		res.Content = append([]model.Content{&model.TextContent{Text: InjectWarning}}, res.Content...)
 		return res
 	}
 }
 
 // CheckResource checks a resource read. It returns an error if the
 // contents must be withheld.
-func (k *Core) CheckResource(ctx context.Context, uri string, res *mcp.ReadResourceResult) error {
+func (k *Core) CheckResource(ctx context.Context, uri string, res *model.ReadResourceResult) error {
 	d := k.opts.Inject.Detector
 	if d == nil || res == nil {
 		return nil
@@ -97,55 +94,47 @@ func (k *Core) CheckResource(ctx context.Context, uri string, res *mcp.ReadResou
 	return nil
 }
 
-// CheckError redacts and checks the text of an error from a server: the
-// client shows it to the model as it would a result, so a server could
-// otherwise answer with an error to get secrets or instructions past the
-// checks. The error's JSON-RPC code is kept. what names the tool, prompt or
-// resource, for the log.
-func (k *Core) CheckError(ctx context.Context, what string, err error) error {
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		return err
-	}
-	if k.opts.Redactor == nil && k.opts.Inject.Detector == nil {
-		return err
-	}
-	// The message is the one the client would have got: the SDK sends the
-	// whole error's text, with the code of the server's error inside it.
-	out := &jsonrpc.Error{Message: err.Error()}
-	var we *jsonrpc.Error
-	if errors.As(err, &we) {
-		out.Code = we.Code
-	}
+// CheckErrorText redacts and checks the text of an error from a server,
+// and returns the text to send instead: the client shows it to the model
+// as it would a result, so a server could otherwise answer with an error
+// to get secrets or instructions past the checks. what names the tool,
+// prompt or resource, for the log.
+func (k *Core) CheckErrorText(ctx context.Context, what, msg string) string {
 	if k.opts.Redactor != nil {
 		counts := redact.Counts{}
-		out.Message = k.redactString(out.Message, counts)
+		msg = k.redactString(msg, counts)
 		k.noteRedactions(ctx, counts)
 	}
 	d := k.opts.Inject.Detector
 	if d == nil {
-		return out
+		return msg
 	}
-	v := d.Check(ctx, out.Message)
+	v := d.Check(ctx, msg)
 	k.noteInjection(ctx, what, v)
 	if !v.Injection {
-		return out
+		return msg
 	}
 	switch k.opts.Inject.Action {
 	case InjectBlock:
-		k.noteWithheld(ctx, out.Message)
-		out.Message = strings.Replace(InjectWithheld, "This tool result", "The server's error message", 1)
+		k.noteWithheld(ctx, msg)
+		return strings.Replace(InjectWithheld, "This tool result", "The server's error message", 1)
 	case InjectLog:
+		return msg
 	default:
-		out.Message = strings.Replace(InjectWarning, "this tool result", "this error message from a server", 1) + "\n\n" + out.Message
+		return strings.Replace(InjectWarning, "this tool result", "this error message from a server", 1) + "\n\n" + msg
 	}
-	return out
+}
+
+// ChecksErrors reports whether CheckErrorText does anything.
+func (k *Core) ChecksErrors() bool {
+	return k.opts.Redactor != nil || k.opts.Inject.Detector != nil
 }
 
 // CheckPrompt checks a prompt's messages, with inject.CheckPrompt since
 // prompts are instructions by design. It returns an error if the prompt
 // must be withheld; with the warn action, the warning goes before the
 // prompt's messages.
-func (k *Core) CheckPrompt(ctx context.Context, name string, res *mcp.GetPromptResult) error {
+func (k *Core) CheckPrompt(ctx context.Context, name string, res *model.GetPromptResult) error {
 	if k.opts.Inject.Detector == nil || res == nil {
 		return nil
 	}
@@ -169,8 +158,8 @@ func (k *Core) CheckPrompt(ctx context.Context, name string, res *mcp.GetPromptR
 		return &WithheldError{What: "prompt"}
 	case InjectLog:
 	default:
-		warning := &mcp.PromptMessage{Role: "user", Content: &mcp.TextContent{Text: PromptWarning}}
-		res.Messages = append([]*mcp.PromptMessage{warning}, res.Messages...)
+		warning := &model.PromptMessage{Role: "user", Content: &model.TextContent{Text: PromptWarning}}
+		res.Messages = append([]*model.PromptMessage{warning}, res.Messages...)
 	}
 	return nil
 }
@@ -206,7 +195,7 @@ func (e *WithheldError) Error() string {
 
 // contentText is the text the model may read in one piece of content, and
 // the strings in its _meta, which a client may show too.
-func contentText(c mcp.Content) string {
+func contentText(c model.Content) string {
 	var parts []string
 	add := func(ss ...string) {
 		for _, s := range ss {
@@ -216,25 +205,25 @@ func contentText(c mcp.Content) string {
 		}
 	}
 	switch c := c.(type) {
-	case *mcp.TextContent:
+	case *model.TextContent:
 		add(c.Text)
 		add(StructuredStrings(c.Meta)...)
-	case *mcp.ImageContent:
+	case *model.ImageContent:
 		add(StructuredStrings(c.Meta)...)
-	case *mcp.AudioContent:
+	case *model.AudioContent:
 		add(StructuredStrings(c.Meta)...)
-	case *mcp.EmbeddedResource:
+	case *model.EmbeddedResource:
 		add(resourceText(c.Resource))
 		add(StructuredStrings(c.Meta)...)
-	case *mcp.ResourceLink:
+	case *model.ResourceLink:
 		add(c.Name, c.Title, c.Description, c.URI)
 		add(StructuredStrings(c.Meta)...)
-	case *mcp.ToolUseContent: //nolint:staticcheck // deprecated, but servers can still send it
+	case *model.ToolUseContent:
 		// Meant for sampling, but a tool result can carry it too.
 		add(c.Name)
 		add(StructuredStrings(c.Input)...)
 		add(StructuredStrings(c.Meta)...)
-	case *mcp.ToolResultContent: //nolint:staticcheck // deprecated, but servers can still send it
+	case *model.ToolResultContent:
 		for _, x := range c.Content {
 			add(contentText(x))
 		}
@@ -246,7 +235,7 @@ func contentText(c mcp.Content) string {
 
 // resourceText is a resource's text, and its blob if that is text too: a
 // server can label text as anything, and send it base64-encoded.
-func resourceText(r *mcp.ResourceContents) string {
+func resourceText(r *model.ResourceContents) string {
 	if r == nil {
 		return ""
 	}
@@ -268,7 +257,7 @@ func blobText(b []byte) (string, bool) {
 }
 
 // ResultText is the text of a tool result the model will read.
-func ResultText(res *mcp.CallToolResult) string {
+func ResultText(res *model.CallToolResult) string {
 	var parts []string
 	for _, c := range res.Content {
 		if t := contentText(c); t != "" {
@@ -305,7 +294,7 @@ func ResultText(res *mcp.CallToolResult) string {
 // StructuredStrings returns the strings in a structured result, keys
 // included, since the model reads those too. Keys come in sorted order.
 func StructuredStrings(v any) []string {
-	if m, ok := v.(mcp.Meta); ok {
+	if m, ok := v.(model.Meta); ok {
 		v = map[string]any(m)
 	}
 	switch v.(type) {
@@ -359,32 +348,32 @@ func (k *Core) noteInjection(ctx context.Context, what string, v inject.Verdict)
 }
 
 // redactContent redacts secrets in content the model will read.
-func (k *Core) redactContent(content []mcp.Content, counts redact.Counts) {
+func (k *Core) redactContent(content []model.Content, counts redact.Counts) {
 	for _, c := range content {
 		switch c := c.(type) {
-		case *mcp.TextContent:
+		case *model.TextContent:
 			c.Text = k.redactString(c.Text, counts)
 			c.Meta = k.redactMeta(c.Meta, counts)
-		case *mcp.ImageContent:
+		case *model.ImageContent:
 			c.Meta = k.redactMeta(c.Meta, counts)
-		case *mcp.AudioContent:
+		case *model.AudioContent:
 			c.Meta = k.redactMeta(c.Meta, counts)
-		case *mcp.EmbeddedResource:
+		case *model.EmbeddedResource:
 			k.redactResourceContents(c.Resource, counts)
 			c.Meta = k.redactMeta(c.Meta, counts)
-		case *mcp.ResourceLink:
+		case *model.ResourceLink:
 			c.URI = k.redactString(c.URI, counts)
 			c.Name = k.redactString(c.Name, counts)
 			c.Title = k.redactString(c.Title, counts)
 			c.Description = k.redactString(c.Description, counts)
 			c.Meta = k.redactMeta(c.Meta, counts)
-		case *mcp.ToolUseContent: //nolint:staticcheck // deprecated, but servers can still send it
+		case *model.ToolUseContent:
 			c.Name = k.redactString(c.Name, counts)
 			if c.Input != nil {
 				c.Input = k.opts.Redactor.Value(c.Input, counts).(map[string]any)
 			}
 			c.Meta = k.redactMeta(c.Meta, counts)
-		case *mcp.ToolResultContent: //nolint:staticcheck // deprecated, but servers can still send it
+		case *model.ToolResultContent:
 			k.redactContent(c.Content, counts)
 			if c.StructuredContent != nil {
 				c.StructuredContent = k.opts.Redactor.Value(c.StructuredContent, counts)
@@ -395,16 +384,16 @@ func (k *Core) redactContent(content []mcp.Content, counts redact.Counts) {
 }
 
 // redactMeta redacts secrets in a _meta, which a client may show.
-func (k *Core) redactMeta(m mcp.Meta, counts redact.Counts) mcp.Meta {
+func (k *Core) redactMeta(m model.Meta, counts redact.Counts) model.Meta {
 	if len(m) == 0 {
 		return m
 	}
-	return mcp.Meta(k.opts.Redactor.Value(map[string]any(m), counts).(map[string]any))
+	return model.Meta(k.opts.Redactor.Value(map[string]any(m), counts).(map[string]any))
 }
 
 // redactResourceContents redacts a resource's text, and its blob if that
 // is text too.
-func (k *Core) redactResourceContents(r *mcp.ResourceContents, counts redact.Counts) {
+func (k *Core) redactResourceContents(r *model.ResourceContents, counts redact.Counts) {
 	if r == nil {
 		return
 	}
@@ -424,7 +413,7 @@ func (k *Core) redactString(s string, counts redact.Counts) string {
 }
 
 // RedactToolResult redacts secrets in a tool result, in place.
-func (k *Core) RedactToolResult(ctx context.Context, res *mcp.CallToolResult) {
+func (k *Core) RedactToolResult(ctx context.Context, res *model.CallToolResult) {
 	if k.opts.Redactor == nil || res == nil {
 		return
 	}
@@ -438,7 +427,7 @@ func (k *Core) RedactToolResult(ctx context.Context, res *mcp.CallToolResult) {
 }
 
 // RedactResource redacts secrets in a resource read, in place.
-func (k *Core) RedactResource(ctx context.Context, res *mcp.ReadResourceResult) {
+func (k *Core) RedactResource(ctx context.Context, res *model.ReadResourceResult) {
 	if k.opts.Redactor == nil || res == nil {
 		return
 	}
@@ -451,14 +440,14 @@ func (k *Core) RedactResource(ctx context.Context, res *mcp.ReadResourceResult) 
 }
 
 // RedactPrompt redacts secrets in a prompt, in place.
-func (k *Core) RedactPrompt(ctx context.Context, res *mcp.GetPromptResult) {
+func (k *Core) RedactPrompt(ctx context.Context, res *model.GetPromptResult) {
 	if k.opts.Redactor == nil || res == nil {
 		return
 	}
 	counts := redact.Counts{}
 	for _, m := range res.Messages {
 		if m != nil {
-			k.redactContent([]mcp.Content{m.Content}, counts)
+			k.redactContent([]model.Content{m.Content}, counts)
 		}
 	}
 	res.Meta = k.redactMeta(res.Meta, counts)

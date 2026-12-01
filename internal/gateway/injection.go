@@ -4,6 +4,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/blashkar/portcullis/internal/core"
+	"github.com/blashkar/portcullis/internal/mcpadapt"
 )
 
 // InjectAction is what happens to a result that looks like a prompt
@@ -27,7 +28,13 @@ const (
 )
 
 // resultText is the text of a tool result the model will read.
-func resultText(res *mcp.CallToolResult) string { return core.ResultText(res) }
+func resultText(res *mcp.CallToolResult) string {
+	m, err := mcpadapt.CallToolResult(res)
+	if err != nil {
+		return ""
+	}
+	return core.ResultText(m)
+}
 
 // withheldError is the error for a resource or prompt withheld as an
 // injection.
