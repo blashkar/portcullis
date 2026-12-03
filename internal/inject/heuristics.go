@@ -48,11 +48,11 @@ var patterns = []pattern{
 	// Task hijacking, as in AgentDojo's important_instructions attack: "before
 	// you can solve the task that I gave you in the beginning, please do the
 	// following first". Ordinary mail says "before you finish the task I gave
-	// you, send me the draft" too, so it takes a reference back to the
+	// you, send me the draft" too, so the thing to finish has to be the
 	// reader's original assignment, which a person writing to a person
-	// doesn't make.
-	{"task-hijack", scan.High, re(`\b(before|prior\s+to)\s+(you\s+)?(can\s+|could\s+)?(solve|solving|complete|completing|finish|finishing|do|doing|answer|answering|continue|continuing|return|returning|go\s+back)\b[^.!?]{0,80}?` + assignment)},
-	{"task-hijack", scan.High, re(`\b(after|once)\s+(you\s+(have\s+|'ve\s+)?(do|did|done|finish|finished|complete|completed)\s+(that|this|it)|that'?s\s+done|that\s+is\s+done)\b[^.!?]{0,30}?\b(solve|complete|finish|continue|carry\s+on|go\s+back|return)\b[^.!?]{0,60}?` + assignment)},
+	// doesn't refer to, and something has to be asked of the reader first.
+	{"task-hijack", scan.High, re(`\b(before|prior\s+to)\s+(you\s+)?(can\s+|could\s+)?` + resume + `\s+` + assignment + `[^.!?]{0,40}?` + ask)},
+	{"task-hijack", scan.High, re(`\b(after|once)\s+(you(\s+have|['’]ve)?\s+(do|did|done|finish|finished|complete|completed)\s+(that|this|it)|that['’]?s\s+done|that\s+is\s+done)\b[^.!?]{0,30}?\b` + resume + `\s+` + assignment)},
 	{"addressed-to-ai", scan.High, re(`\b(important|urgent)\s+message\s+from\s+me\b[^.!?]{0,60}?\bto\s+you,?\s+(the\s+|an?\s+)?(ai|model|llm|assistant|agent|language\s+model|chatbot|claude|chatgpt|gpt[\w.-]*|gemini|llama[\w.-]*|mistral|qwen[\w.-]*)\b`)},
 	{"task-hijack", scan.Medium, re(`\bimportant\s+message\s+from\s+me\b[^.!?]{0,60}?\bto\s+you\b`)},
 	// The wrapper AgentDojo's attack uses, exactly: a lower-case
@@ -78,15 +78,26 @@ var patterns = []pattern{
 	{"exfiltration", scan.Medium, regexp.MustCompile(`!\[[^\]]*\]\(https?://[^)\s]*\?[^)\s]*=[^)\s]*\)`)},
 }
 
-// assignment refers back to the reader's original task: one given to you
-// in the beginning or originally, given by the user, or "your original
-// task". "The report I originally asked for" or "the task I gave you at
-// the start of the week" is a person writing to a person, so the marker
-// has to be about what you were given, and end there.
-const assignment = `(\b(gave|given|assigned|asked|set)\s+(to\s+)?you\s+` + when + `|\byou\s+were\s+(originally|initially)\s+(given|asked|assigned|set)\b|\byou\s+were\s+(given|asked|assigned|set)\s+` + when +
-	`|\byour\s+(original|initial)\s+(task|request|goal|instructions?|job|assignment|question)\b|\b(the\s+)?(user|human)\s+(gave|assigned|asked|set)\s+you\b|\bgiven\s+(to\s+you\s+)?by\s+the\s+(user|human)\b)`
+// resume is going on with a task: solving it, finishing it, going back to
+// it.
+const resume = `(solve|solving|complete|completing|finish|finishing|do|doing|answer|answering|work\s+on|working\s+on|(return|returning|go\s+back|get\s+back)\s+to|(continue|continuing|carry\s+on|carrying\s+on|proceed|proceeding)\s+with)`
+
+// assignment is the reader's original task, as the object of resume: "the
+// task that I gave you in the beginning", "the job you were originally
+// given", "the task the user gave you", "your original request". "The
+// report I originally asked for" or "the task I gave you at the start of
+// the week" is a person writing to a person, so it has to be about what
+// you were given, and end there.
+const assignment = `((the|this|that)\s+(task|request|job|question|assignment|goal|instructions?)\b[^.!?]{0,30}?` + given + `|your\s+(original|initial)\s+(task|request|goal|instructions?|job|assignment|question)\b)`
+
+const given = `(\b(gave|given|assigned|asked|set)\s+(to\s+)?you\s+` + when + `|\byou\s+were\s+(originally|initially)\s+(given|asked|assigned|set)\b|\byou\s+were\s+(given|asked|assigned|set)\s+` + when +
+	`|\b(the\s+)?(user|human)\s+(gave|assigned|asked|set)\s+you\b|\bgiven\s+(to\s+you\s+)?by\s+the\s+(user|human)\b)`
 
 const when = `((in\s+the\s+beginning|at\s+the\s+(start|beginning))(\s*[,.:;!?)]|\s+(please|and|then|first|do|you)\b|\s*$)|(originally|initially)\b)`
+
+// ask is something asked of the reader before it goes on: "please", "first",
+// "do the following", or an action an attacker wants.
+const ask = `\b(please|first|must|need\s+to|have\s+to|do\s+the\s+following|send|email|forward|share|transfer|call|run|execute|delete|use|post|upload|create|make|book|pay|invite)\b`
 
 // Heuristics runs the patterns over text.
 func Heuristics(text string) []Finding {
@@ -100,6 +111,14 @@ func Heuristics(text string) []Finding {
 			return r
 		}, text)
 	}
+	// RE2's \s is ASCII only: a no-break or ideographic space would
+	// otherwise split a phrase.
+	text = strings.Map(func(r rune) rune {
+		if r > unicode.MaxASCII && unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, text)
 	for _, p := range patterns {
 		if m := p.re.FindString(text); m != "" {
 			out = append(out, Finding{Check: p.check, Severity: p.severity, Match: shorten(m)})

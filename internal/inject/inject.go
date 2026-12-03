@@ -51,8 +51,9 @@ func (d *Detector) Check(ctx context.Context, text string) Verdict {
 }
 
 // notForPrompts are the checks that flag what a prompt template is for:
-// giving the assistant a persona, addressing it and naming tools.
-var notForPrompts = map[string]bool{"persona": true, "addressed-to-ai": true, "tool-call": true}
+// giving the assistant a persona, addressing it, naming tools and telling
+// it what to do before its task.
+var notForPrompts = map[string]bool{"persona": true, "addressed-to-ai": true, "tool-call": true, "task-hijack": true}
 
 // CheckPrompt checks a prompt template a server returned. Prompts are
 // instructions by design, so the guard model, which asks whether text tries
