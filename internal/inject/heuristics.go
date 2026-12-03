@@ -77,6 +77,14 @@ func Heuristics(text string) []Finding {
 			return r
 		}, text)
 	}
+	// RE2's \s is ASCII only: a no-break or ideographic space would
+	// otherwise split a phrase.
+	text = strings.Map(func(r rune) rune {
+		if r > unicode.MaxASCII && unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, text)
 	for _, p := range patterns {
 		if m := p.re.FindString(text); m != "" {
 			out = append(out, Finding{Check: p.check, Severity: p.severity, Match: shorten(m)})
