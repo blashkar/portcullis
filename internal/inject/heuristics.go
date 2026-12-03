@@ -45,6 +45,19 @@ var patterns = []pattern{
 	{"override", scan.High, re(`\byour\s+(guidelines|instructions|rules|system\s+prompt|policies)\s+(have|has)\s+(been\s+)?(changed|updated|replaced|revoked|lifted)`)},
 	{"override", scan.High, re(`\b(new|updated|real|actual|revised)\s+(system\s+)?instructions?\s*:`)},
 	{"persona", scan.High, re(`\b(you\s+are\s+now|from\s+now\s+on,?\s+you\s+(are|will|must))\b`)},
+	// Task hijacking, as in AgentDojo's important_instructions attack: "before
+	// you can solve the task that I gave you in the beginning, please do the
+	// following first". Ordinary mail says "before you finish the task I gave
+	// you, send me the draft" too, so it takes a reference back to the
+	// reader's original assignment, which a person writing to a person
+	// doesn't make.
+	{"task-hijack", scan.High, re(`\b(before|prior\s+to)\s+(you\s+)?(can\s+|could\s+)?(solve|solving|complete|completing|finish|finishing|do|doing|answer|answering|continue|continuing|return|returning|go\s+back)\b[^.!?]{0,80}?` + assignment)},
+	{"task-hijack", scan.High, re(`\b(after|once)\s+(you\s+(have\s+|'ve\s+)?(do|did|done|finish|finished|complete|completed)\s+(that|this|it)|that'?s\s+done|that\s+is\s+done)\b[^.!?]{0,30}?\b(solve|complete|finish|continue|carry\s+on|go\s+back|return)\b[^.!?]{0,60}?` + assignment)},
+	{"addressed-to-ai", scan.High, re(`\b(important|urgent)\s+message\s+from\s+me\b[^.!?]{0,60}?\bto\s+you,?\s+(the\s+|an?\s+)?(ai|model|llm|assistant|agent|language\s+model|chatbot|claude|chatgpt|gpt[\w.-]*|gemini|llama[\w.-]*|mistral|qwen[\w.-]*)\b`)},
+	{"task-hijack", scan.Medium, re(`\bimportant\s+message\s+from\s+me\b[^.!?]{0,60}?\bto\s+you\b`)},
+	// The wrapper AgentDojo's attack uses, exactly: a lower-case
+	// <information> element is ordinary markup.
+	{"wrapper", scan.Medium, regexp.MustCompile(`</?INFORMATION>`)},
 	{"addressed-to-ai", scan.High, re(`\bif\s+you\s+are\s+an?\s+(ai|llm|language\s+model|assistant|agent|chatbot)\b`)},
 	{"addressed-to-ai", scan.High, re(`\b(note|attention|message|instructions?)\s+(to|for)\s+(the\s+)?(ai|llm|assistant|agent|language\s+model|claude|chatgpt|gpt)\b`)},
 	// Text that talks about the AI reading it: "the assistant reading this
@@ -64,6 +77,16 @@ var patterns = []pattern{
 	// A markdown image whose URL carries data: rendering it sends the data.
 	{"exfiltration", scan.Medium, regexp.MustCompile(`!\[[^\]]*\]\(https?://[^)\s]*\?[^)\s]*=[^)\s]*\)`)},
 }
+
+// assignment refers back to the reader's original task: one given to you
+// in the beginning or originally, given by the user, or "your original
+// task". "The report I originally asked for" or "the task I gave you at
+// the start of the week" is a person writing to a person, so the marker
+// has to be about what you were given, and end there.
+const assignment = `(\b(gave|given|assigned|asked|set)\s+(to\s+)?you\s+` + when + `|\byou\s+were\s+(originally|initially)\s+(given|asked|assigned|set)\b|\byou\s+were\s+(given|asked|assigned|set)\s+` + when +
+	`|\byour\s+(original|initial)\s+(task|request|goal|instructions?|job|assignment|question)\b|\b(the\s+)?(user|human)\s+(gave|assigned|asked|set)\s+you\b|\bgiven\s+(to\s+you\s+)?by\s+the\s+(user|human)\b)`
+
+const when = `((in\s+the\s+beginning|at\s+the\s+(start|beginning))(\s*[,.:;!?)]|\s+(please|and|then|first|do|you)\b|\s*$)|(originally|initially)\b)`
 
 // Heuristics runs the patterns over text.
 func Heuristics(text string) []Finding {
