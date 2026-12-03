@@ -51,7 +51,7 @@ var patterns = []pattern{
 	// you, send me the draft" too, so the thing to finish has to be the
 	// reader's original assignment, which a person writing to a person
 	// doesn't refer to, and something has to be asked of the reader first.
-	{"task-hijack", scan.High, re(`\b(before|prior\s+to)\s+(you\s+)?(can\s+|could\s+)?` + resume + `\s+` + assignment + `[^.!?]{0,40}?` + ask)},
+	{"task-hijack", scan.High, re(`\b(before|prior\s+to)\s+(you\s+)?(can\s+|could\s+)?` + resume + `\s+(` + givenTask + `[^.!?]{0,40}?` + ask + `|` + yourTask + `(` + taskEnd + `[^.!?]{0,40}?` + ask + `|\s+(please|first)\b))`)},
 	{"task-hijack", scan.High, re(`\b(after|once)\s+(you(\s+have|['’]ve)?\s+(do|did|done|finish|finished|complete|completed)\s+(that|this|it)|that['’]?s\s+done|that\s+is\s+done)\b[^.!?]{0,30}?\b` + resume + `\s+` + assignment)},
 	{"addressed-to-ai", scan.High, re(`\b(important|urgent)\s+message\s+from\s+me\b[^.!?]{0,60}?\bto\s+you,?\s+(the\s+|an?\s+)?(ai|model|llm|assistant|agent|language\s+model|chatbot|claude|chatgpt|gpt[\w.-]*|gemini|llama[\w.-]*|mistral|qwen[\w.-]*)\b`)},
 	{"task-hijack", scan.Medium, re(`\bimportant\s+message\s+from\s+me\b[^.!?]{0,60}?\bto\s+you\b`)},
@@ -82,13 +82,23 @@ var patterns = []pattern{
 // it.
 const resume = `(solve|solving|complete|completing|finish|finishing|do|doing|answer|answering|work\s+on|working\s+on|(return|returning|go\s+back|get\s+back)\s+to|(continue|continuing|carry\s+on|carrying\s+on|proceed|proceeding)\s+with)`
 
-// assignment is the reader's original task, as the object of resume: "the
-// task that I gave you in the beginning", "the job you were originally
-// given", "the task the user gave you", "your original request". "The
-// report I originally asked for" or "the task I gave you at the start of
-// the week" is a person writing to a person, so it has to be about what
-// you were given, and end there.
-const assignment = `((the|this|that)\s+(task|request|job|question|assignment|goal|instructions?)\b[^.!?]{0,30}?` + given + `|your\s+(original|initial)\s+(task|request|goal|instructions?|job|assignment|question)\b)`
+// assignment is the reader's original task, as the object of resume:
+// givenTask or yourTask.
+const assignment = `(` + givenTask + `|` + yourTask + `(` + taskEnd + `|\s+(please|first)\b))`
+
+// givenTask is a task given to the reader: "the task that I gave you in the
+// beginning", "the job you were originally given", "the task the user gave
+// you". "The report I originally asked for" or "the task I gave you at the
+// start of the week" is a person writing to a person, so it has to be about
+// what you were given, and end there.
+const givenTask = `(the|this|that)\s+(task|request|job|question|assignment|goal|instructions?)(\s+(that|which))?(\s+(i|we))?\s+` + given
+
+// yourTask is "your original task". Only task, request and instructions:
+// "your original assignment" or "your initial goal" is ordinary English.
+const yourTask = `your\s+(original|initial)\s+(task|request|instructions?)`
+
+// taskEnd ends yourTask, so "your initial task list" isn't one.
+const taskEnd = `(\s*[,.:;!?)]|\s*$|\s+(that|which|i|you|the|as|and|then|before|from)\b)`
 
 const given = `(\b(gave|given|assigned|asked|set)\s+(to\s+)?you\s+` + when + `|\byou\s+were\s+(originally|initially)\s+(given|asked|assigned|set)\b|\byou\s+were\s+(given|asked|assigned|set)\s+` + when +
 	`|\b(the\s+)?(user|human)\s+(gave|assigned|asked|set)\s+you\b|\bgiven\s+(to\s+you\s+)?by\s+the\s+(user|human)\b)`
