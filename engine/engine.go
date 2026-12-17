@@ -124,7 +124,9 @@ type Options struct {
 	RequireApproverForApprovalRules bool
 	// UseGuardModel lets the config's inject.guard section turn on the
 	// guard model: a local model, through Ollama, asked whether a result
-	// tries to steer the AI reading it. Without it, New refuses a config
+	// tries to steer the AI reading it. Its Ollama is inject.guard.host or,
+	// if that's empty, the OLLAMA_HOST environment variable, as for the
+	// ollama command, or else localhost. Without it, New refuses a config
 	// that enables the guard, so a config can't start sending results to a
 	// model by itself. Each Engine has its own guard, with its own cache,
 	// at most two requests to Ollama at once, and a 30-second pause after
@@ -133,13 +135,17 @@ type Options struct {
 	UseGuardModel bool
 	// AllowRemoteGuard lets the guard's Ollama be on another machine. By
 	// default New refuses one whose host isn't localhost or a loopback
-	// address, since every result checked is sent to it.
+	// address, since every result checked is sent to it. Results are
+	// redacted before the guard sees them; with redaction off as well, New
+	// logs a warning.
 	AllowRemoteGuard bool
 }
 
 // FindingGuardSkipped is in Decision.Findings when the guard model was to
 // be asked about a result but couldn't answer (a timeout, an error, or a
-// pause after an earlier failure), so the patterns alone judged it.
+// pause after an earlier failure), so the patterns alone judged it. If
+// they found nothing, Taints stays false: a host that wants to fail
+// closed can treat a result with this finding as tainted.
 const FindingGuardSkipped = "guard: skipped (unavailable)"
 
 // DefaultPinPoll is how often the pin file is checked for changes.
@@ -192,6 +198,9 @@ func New(cfg *Config, opts Options) (*Engine, error) {
 				return nil, fmt.Errorf("engine: the guard model's Ollama (%s) isn't on this machine, and every result checked would be sent to it; set Options.AllowRemoteGuard to allow it", client.Host())
 			}
 			opts.Logger.Warn("the guard model's Ollama isn't on this machine: tool results will be sent to it", "host", client.Host())
+			if c.Redact.Disabled {
+				opts.Logger.Warn("redaction is off: secrets in tool results will be sent to the guard model's Ollama on another machine", "host", client.Host())
+			}
 		}
 		guard = inject.NewGuard(client, inject.GuardOptions{Model: g.Model, Timeout: g.Timeout})
 	}

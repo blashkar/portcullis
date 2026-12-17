@@ -313,7 +313,7 @@ func newGuard(ctx context.Context, g config.Guard, log *slog.Logger) (*inject.Gu
 		return nil, fmt.Errorf("inject.guard.host: %w", err)
 	}
 	guard := inject.NewGuard(client, inject.GuardOptions{Model: g.Model, Timeout: g.Timeout})
-	if !isLoopback(client.Host()) {
+	if !client.OnThisMachine() {
 		log.Warn("the guard model's Ollama isn't on this machine: tool results will be sent to it", "host", client.Host())
 	}
 	go func() {

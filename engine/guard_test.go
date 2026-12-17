@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -256,5 +258,32 @@ func TestGuardIsPerEngine(t *testing.T) {
 	a.ScreenResult(ctx, call, textResult(evilText))
 	if _, d := b.ScreenResult(ctx, call, textResult(evilText)); d.Code != CodeInjectWarned {
 		t.Errorf("%+v", d)
+	}
+}
+
+// A remote guard gets redacted results; with redaction off too, New says
+// that secrets will leave the machine.
+func TestRemoteGuardWithoutRedactionWarns(t *testing.T) {
+	for _, c := range []struct {
+		yml  string
+		warn bool
+	}{
+		{"inject: {guard: {enabled: true, host: '192.0.2.10'}}", false},
+		{"redact: {disabled: true}\ninject: {guard: {enabled: true, host: '192.0.2.10'}}", true},
+		{"redact: {disabled: true}\ninject: {guard: {enabled: true, host: '127.0.0.1'}}", false},
+	} {
+		var buf bytes.Buffer
+		cfg, err := Parse([]byte(c.yml), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		e, err := New(cfg, Options{UseGuardModel: true, AllowRemoteGuard: true, PinPoll: -1, Logger: slog.New(slog.NewTextHandler(&buf, nil))})
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Close()
+		if got := strings.Contains(buf.String(), "redaction is off"); got != c.warn {
+			t.Errorf("%s: warned %v, want %v; log:\n%s", c.yml, got, c.warn, buf.String())
+		}
 	}
 }
