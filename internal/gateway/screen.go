@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -42,9 +43,11 @@ func (g *Gateway) screenToolResult(ctx context.Context, tool string, res *mcp.Ca
 		// passing on only the rest would turn the request into an empty
 		// success.
 		g.log.Warn("withholding a tool result that asks for more input", "tool", tool)
-		if n := core.NoteFrom(ctx); n != nil {
-			n.InputRequests = true
-		}
+		asked, _ := json.Marshal(struct {
+			InputRequests mcp.InputRequestMap `json:"inputRequests,omitempty"`
+			RequestState  string              `json:"requestState,omitempty"`
+		}{res.InputRequests, res.RequestState})
+		g.core.NoteInputRequests(ctx, asked)
 		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: core.InputWithheld}}}
 	}
 	m, err := mcpadapt.CallToolResult(res)

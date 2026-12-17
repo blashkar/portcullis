@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"maps"
@@ -186,6 +187,33 @@ func (k *Core) noteWithheld(ctx context.Context, v any) {
 	} else {
 		n.WithheldText = marshal(v)
 	}
+}
+
+// NoteInputRequests records that a tool result asking for more input was
+// withheld. raw is the JSON of what the server asked: its input requests
+// and request state. A copy, with secrets redacted, is kept for the audit
+// log like a withheld injection, since nothing checked it.
+func (k *Core) NoteInputRequests(ctx context.Context, raw []byte) {
+	n := NoteFrom(ctx)
+	if n == nil {
+		return
+	}
+	n.InputRequests = true
+	if !k.opts.KeepWithheld {
+		return
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return // nothing is kept rather than an unredacted copy
+	}
+	if k.opts.Redactor != nil {
+		counts := redact.Counts{}
+		v = k.opts.Redactor.Value(v, counts)
+		k.noteRedactions(ctx, counts)
+	}
+	n.WithheldText = marshal(v)
 }
 
 // WithheldError is the error for a resource or prompt withheld as an

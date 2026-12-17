@@ -94,7 +94,9 @@ type Decision struct {
 	// data is clean.
 	Taints bool
 	// AuditWithheld is the original that was withheld as an injection,
-	// redacted, for the host's audit log. It may hold instructions aimed
+	// or what a server asked for in a result withheld for asking for more
+	// input (inputRequests and requestState), redacted, for the host's
+	// audit log. It may hold instructions aimed
 	// at a model: never forward it, or show it to one.
 	AuditWithheld string
 }
