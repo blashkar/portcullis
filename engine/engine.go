@@ -514,11 +514,16 @@ const maxRecordArgs = 64 << 10
 // recordArgs returns the arguments as a host should record them: redacted
 // and cut to maxRecordArgs.
 func (e *Engine) recordArgs(forward json.RawMessage) string {
-	s := string(forward)
+	return truncate(e.redacted(string(forward)), maxRecordArgs)
+}
+
+// redacted returns s with secrets redacted, for text that came from a
+// server or client and goes into a Decision or a log.
+func (e *Engine) redacted(s string) string {
 	if r := e.core.Options().Redactor; r != nil {
 		s, _ = r.String(s)
 	}
-	return truncate(s, maxRecordArgs)
+	return s
 }
 
 // truncate cuts s to at most n bytes, on a character boundary, marking

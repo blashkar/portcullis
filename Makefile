@@ -22,6 +22,7 @@ fuzz:
 	go test -run '^$$' -fuzz FuzzPrefixWriter -fuzztime $(FUZZTIME) ./cmd/portcullis
 	go test -run '^$$' -fuzz FuzzToolHash -fuzztime $(FUZZTIME) ./internal/mcpadapt
 	go test -run '^$$' -fuzz FuzzScreeningMatchesV030 -fuzztime $(FUZZTIME) ./internal/mcpadapt
+	go test -run '^$$' -fuzz FuzzScreenResult -fuzztime $(FUZZTIME) ./engine
 
 lint:
 	golangci-lint run

@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -115,4 +116,38 @@ func TestNoteInputRequests(t *testing.T) {
 	}
 	// No note in the context: nothing to do, and no panic.
 	k.NoteInputRequests(context.Background(), raw)
+}
+
+// Every string content carries is redacted, not only the ones a client is
+// likely to show: a resource's URI, MIME types, annotations, icons and IDs.
+func TestRedactionReachesEveryContentString(t *testing.T) {
+	token := "ghp_" + strings.Repeat("a1B2", 9)
+	ann := func() *model.Annotations {
+		return &model.Annotations{Audience: []string{token}, LastModified: token}
+	}
+	res := &model.CallToolResult{Content: []model.Content{
+		&model.TextContent{Text: "ok", Annotations: ann()},
+		&model.ImageContent{MIMEType: token, Annotations: ann()},
+		&model.AudioContent{MIMEType: token, Annotations: ann()},
+		&model.EmbeddedResource{Resource: &model.ResourceContents{URI: "file:///" + token, MIMEType: token}, Annotations: ann()},
+		&model.ResourceLink{URI: "file:///a", MIMEType: token, Annotations: ann(), Icons: []model.Icon{{Source: token, MIMEType: token, Sizes: []string{token}, Theme: token}}},
+		&model.ToolUseContent{ID: token, Name: "n"},
+		&model.ToolResultContent{ToolUseID: token},
+	}}
+	k := New(Options{Redactor: redact.New()})
+	var n Note
+	k.RedactToolResult(WithNote(context.Background(), &n), res)
+	b, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), token) || len(n.Redacted) == 0 {
+		t.Errorf("redacted %v: %s", n.Redacted, b)
+	}
+
+	read := &model.ReadResourceResult{Contents: []*model.ResourceContents{{URI: "file:///" + token, Text: "ok"}}}
+	k.RedactResource(context.Background(), read)
+	if read.Contents[0].URI != "file:///[REDACTED:github_token]" {
+		t.Errorf("resource URI = %q", read.Contents[0].URI)
+	}
 }

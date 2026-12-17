@@ -18,7 +18,7 @@ var token = "ghp_" + strings.Repeat("a1B2", 9)
 
 // newEngine makes an Engine from a YAML config, with its pin file in a
 // temporary directory.
-func newEngine(t *testing.T, yml string, opts Options) *Engine {
+func newEngine(t testing.TB, yml string, opts Options) *Engine {
 	t.Helper()
 	cfg, err := Parse([]byte(yml), t.TempDir())
 	if err != nil {

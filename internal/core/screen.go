@@ -383,33 +383,51 @@ func (k *Core) noteInjection(ctx context.Context, what string, v inject.Verdict)
 	}
 }
 
-// redactContent redacts secrets in content the model will read.
+// redactContent redacts secrets in content the model will read: every
+// string it carries, so nothing depends on which fields a client shows.
 func (k *Core) redactContent(content []model.Content, counts redact.Counts) {
 	for _, c := range content {
 		switch c := c.(type) {
 		case *model.TextContent:
 			c.Text = k.redactString(c.Text, counts)
 			c.Meta = k.redactMeta(c.Meta, counts)
+			k.redactAnnotations(c.Annotations, counts)
 		case *model.ImageContent:
+			c.MIMEType = k.redactString(c.MIMEType, counts)
 			c.Meta = k.redactMeta(c.Meta, counts)
+			k.redactAnnotations(c.Annotations, counts)
 		case *model.AudioContent:
+			c.MIMEType = k.redactString(c.MIMEType, counts)
 			c.Meta = k.redactMeta(c.Meta, counts)
+			k.redactAnnotations(c.Annotations, counts)
 		case *model.EmbeddedResource:
 			k.redactResourceContents(c.Resource, counts)
 			c.Meta = k.redactMeta(c.Meta, counts)
+			k.redactAnnotations(c.Annotations, counts)
 		case *model.ResourceLink:
 			c.URI = k.redactString(c.URI, counts)
 			c.Name = k.redactString(c.Name, counts)
 			c.Title = k.redactString(c.Title, counts)
 			c.Description = k.redactString(c.Description, counts)
+			c.MIMEType = k.redactString(c.MIMEType, counts)
 			c.Meta = k.redactMeta(c.Meta, counts)
+			k.redactAnnotations(c.Annotations, counts)
+			for i := range c.Icons {
+				ic := &c.Icons[i]
+				ic.Source = k.redactString(ic.Source, counts)
+				ic.MIMEType = k.redactString(ic.MIMEType, counts)
+				ic.Theme = k.redactString(ic.Theme, counts)
+				ic.Sizes = k.redactStrings(ic.Sizes, counts)
+			}
 		case *model.ToolUseContent:
+			c.ID = k.redactString(c.ID, counts)
 			c.Name = k.redactString(c.Name, counts)
 			if c.Input != nil {
 				c.Input = k.opts.Redactor.Value(c.Input, counts).(map[string]any)
 			}
 			c.Meta = k.redactMeta(c.Meta, counts)
 		case *model.ToolResultContent:
+			c.ToolUseID = k.redactString(c.ToolUseID, counts)
 			k.redactContent(c.Content, counts)
 			if c.StructuredContent != nil {
 				c.StructuredContent = k.opts.Redactor.Value(c.StructuredContent, counts)
@@ -417,6 +435,27 @@ func (k *Core) redactContent(content []model.Content, counts redact.Counts) {
 			c.Meta = k.redactMeta(c.Meta, counts)
 		}
 	}
+}
+
+func (k *Core) redactAnnotations(a *model.Annotations, counts redact.Counts) {
+	if a == nil {
+		return
+	}
+	a.Audience = k.redactStrings(a.Audience, counts)
+	a.LastModified = k.redactString(a.LastModified, counts)
+}
+
+// redactStrings returns a redacted copy of ss, which may be shared with
+// the value it came from.
+func (k *Core) redactStrings(ss []string, counts redact.Counts) []string {
+	if ss == nil {
+		return nil
+	}
+	out := make([]string, len(ss))
+	for i, s := range ss {
+		out[i] = k.redactString(s, counts)
+	}
+	return out
 }
 
 // redactMeta redacts secrets in a _meta, which a client may show.
@@ -427,12 +466,14 @@ func (k *Core) redactMeta(m model.Meta, counts redact.Counts) model.Meta {
 	return model.Meta(k.opts.Redactor.Value(map[string]any(m), counts).(map[string]any))
 }
 
-// redactResourceContents redacts a resource's text, and its blob if that
-// is text too.
+// redactResourceContents redacts a resource's URI and text, and its blob
+// if that is text too.
 func (k *Core) redactResourceContents(r *model.ResourceContents, counts redact.Counts) {
 	if r == nil {
 		return
 	}
+	r.URI = k.redactString(r.URI, counts)
+	r.MIMEType = k.redactString(r.MIMEType, counts)
 	r.Text = k.redactString(r.Text, counts)
 	r.Meta = k.redactMeta(r.Meta, counts)
 	if b, ok := blobText(r.Blob); ok {
