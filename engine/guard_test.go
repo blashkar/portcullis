@@ -88,6 +88,7 @@ func TestGuardNeedsOptIn(t *testing.T) {
 		{"inject: {guard: {enabled: true}}", Options{}, "UseGuardModel"},
 		{"inject: {guard: {enabled: true, host: '192.0.2.10:11434'}}", Options{UseGuardModel: true}, "isn't on this machine"},
 		{"inject: {guard: {enabled: true, host: 'https://ollama.example.org'}}", Options{UseGuardModel: true}, "AllowRemoteGuard"},
+		{"inject: {guard: {enabled: true, host: 'ftp://localhost'}}", Options{UseGuardModel: true}, "inject.guard.host"},
 	} {
 		cfg, err := Parse([]byte(c.yml), t.TempDir())
 		if err != nil {
