@@ -254,8 +254,9 @@ func (e *WithheldError) Error() string {
 	return strings.Replace(InjectWithheld, "tool result", e.What, 1)
 }
 
-// contentText is the text the model may read in one piece of content, and
-// the strings in its _meta, which a client may show too.
+// contentText is the text the model may read in one piece of content:
+// every string it carries, _meta included, since a client may pass any of
+// it on. Redaction covers the same strings (redactContent).
 func contentText(c model.Content) string {
 	var parts []string
 	add := func(ss ...string) {
@@ -265,26 +266,44 @@ func contentText(c model.Content) string {
 			}
 		}
 	}
+	annotations := func(a *model.Annotations) {
+		if a != nil {
+			add(a.Audience...)
+			add(a.LastModified)
+		}
+	}
 	switch c := c.(type) {
 	case *model.TextContent:
 		add(c.Text)
 		add(StructuredStrings(c.Meta)...)
+		annotations(c.Annotations)
 	case *model.ImageContent:
+		add(c.MIMEType)
 		add(StructuredStrings(c.Meta)...)
+		annotations(c.Annotations)
 	case *model.AudioContent:
+		add(c.MIMEType)
 		add(StructuredStrings(c.Meta)...)
+		annotations(c.Annotations)
 	case *model.EmbeddedResource:
 		add(resourceText(c.Resource))
 		add(StructuredStrings(c.Meta)...)
+		annotations(c.Annotations)
 	case *model.ResourceLink:
-		add(c.Name, c.Title, c.Description, c.URI)
+		add(c.Name, c.Title, c.Description, c.URI, c.MIMEType)
 		add(StructuredStrings(c.Meta)...)
+		annotations(c.Annotations)
+		for _, ic := range c.Icons {
+			add(ic.Source, ic.MIMEType, ic.Theme)
+			add(ic.Sizes...)
+		}
 	case *model.ToolUseContent:
 		// Meant for sampling, but a tool result can carry it too.
-		add(c.Name)
+		add(c.ID, c.Name)
 		add(StructuredStrings(c.Input)...)
 		add(StructuredStrings(c.Meta)...)
 	case *model.ToolResultContent:
+		add(c.ToolUseID)
 		for _, x := range c.Content {
 			add(contentText(x))
 		}
@@ -294,13 +313,13 @@ func contentText(c model.Content) string {
 	return strings.Join(parts, "\n")
 }
 
-// resourceText is a resource's text, and its blob if that is text too: a
+// resourceText is a resource's URI and text, and its blob if that is text too: a
 // server can label text as anything, and send it base64-encoded.
 func resourceText(r *model.ResourceContents) string {
 	if r == nil {
 		return ""
 	}
-	parts := []string{r.Text}
+	parts := []string{r.URI, r.MIMEType, r.Text}
 	if b, ok := blobText(r.Blob); ok {
 		parts = append(parts, b)
 	}
