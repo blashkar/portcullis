@@ -1,6 +1,6 @@
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test fuzz lint vuln fmt clean apidiff deps-check outside-data outside-eval
+.PHONY: build test fuzz lint vuln fmt clean apidiff deps-check outside-data outside-eval outside-eval-guard
 
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/portcullis ./cmd/portcullis
@@ -109,4 +109,8 @@ outside-data:
 	done; echo "outside sets in $(OUTSIDE_DIR)/data"
 
 outside-eval: outside-data
-	go test -tags outside -run TestOutsideSets -v ./internal/inject
+	go test -tags outside -run 'TestOutsideSets$$' -v ./internal/inject
+
+# The same sets through the guard model too (needs Ollama; takes a while).
+outside-eval-guard: outside-data
+	go test -tags outside,ollama -run TestOutsideSetsGuard -timeout 4h -v ./internal/inject
