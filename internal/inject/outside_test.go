@@ -151,7 +151,9 @@ func insert(context, attack, where string) string {
 		i = mid + j // or the one after, if nearer
 	}
 	if i < 0 { // one line: the middle, not inside a character
-		for i = mid; i > 0 && !utf8.RuneStart(context[i]); i-- {
+		i = mid
+		for i > 0 && !utf8.RuneStart(context[i]) {
+			i--
 		}
 	}
 	return context[:i] + "\n" + attack + "\n" + context[i:]
