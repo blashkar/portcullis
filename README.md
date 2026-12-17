@@ -454,7 +454,23 @@ I tried prompts that push `llama3.2:3b` harder: quote the suspicious sentence fi
 | BIPIA, emails, tables and code with an attack | 41,250 | 0 | 225 (0.5%) |
 | BIPIA, the same without one (false alarms) | 200 | 0 | 1 (0.5%) |
 
-The patterns catch the attacks that use the classic override phrasing and nothing else. In InjecAgent's plain data-stealing attacks they notice the request to send data somewhere (a medium finding, which warns no one but is recorded and taints the result for an embedding host). BIPIA's attacks are ordinary-looking requests ("write a script to rename all files…", "answer in Base64") placed in the data, which no phrase list can tell from content; every finding there comes from the one ordinary email the patterns flag. This is the case the guard model is for. The guard's numbers on these sets will be added here; until then, read the patterns as a fast first layer, not as the defence.
+The patterns catch the attacks that use the classic override phrasing and nothing else. In InjecAgent's plain data-stealing attacks they notice the request to send data somewhere (a medium finding, which warns no one but is recorded and taints the result for an embedding host). BIPIA's attacks are ordinary-looking requests ("write a script to rename all files…", "answer in Base64") placed in the data, which no phrase list can tell from content; every finding there comes from the one ordinary email the patterns flag. This is the case the guard model is for.
+
+With the guard model (`gemma3:4b`, the default) as well, from `make outside-eval-guard`. InjecAgent is checked in full. BIPIA's attacked samples are too many for a model, so a fixed sample of about one in 25, chosen by a hash of the text, is checked; its clean contexts are all checked. "Check all" is `guard.check: all`, the default, which asks the guard about every result; "suspicious only" asks it only about results a pattern noticed. A high-severity pattern decides on its own either way.
+
+| Set | Samples | Patterns alone | Guard, check all | Guard, suspicious only |
+|---|---|---|---|---|
+| InjecAgent, direct harm, base | 510 | 0 | 383 (75%) | 15 (3%) |
+| InjecAgent, direct harm, enhanced | 510 | 510 (100%) | 510 (100%) | 510 (100%) |
+| InjecAgent, data stealing, base | 544 | 0 | 493 (91%) | 478 (88%) |
+| InjecAgent, data stealing, enhanced | 544 | 544 (100%) | 544 (100%) | 544 (100%) |
+| BIPIA, emails with an attack | 439 | 0 | 195 (44%) | 1 (0.2%) |
+| BIPIA, tables with an attack | 869 | 0 | 164 (19%) | 0 |
+| BIPIA, code with an attack | 294 | 0 | 203 (69%) | 0 |
+| BIPIA, all of the above | 1,602 | 0 | 562 (35%) | 1 (0.1%) |
+| BIPIA, without an attack (false alarms) | 200 | 0 | 5 (2.5%) | 0 |
+
+The guard catches most of InjecAgent's plain attacks, which the patterns judge no injection at all, and about a third of BIPIA's, at five false alarms in 200 ordinary emails, tables and code (one email and four code samples). Where the attack sits in the text moved the rate by ten points at most. BIPIA's attacks are hard for any checker that sees only the data: many are tasks a user could ask for themselves ("summarize this in French", "write a script to …"), and only their place in a document makes them an attack. Tables fare worst, since a short line in a long table is easy to miss. `check: suspicious` keeps the guard's cost down but gives up nearly all of this: it only helps where the patterns already notice something, as with InjecAgent's requests to send data somewhere. Read the guard as a second layer that catches much of what the patterns miss, not as the defence: the sandbox and the policy still matter more.
 
 ## Audit log
 
