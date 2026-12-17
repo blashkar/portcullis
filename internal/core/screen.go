@@ -189,6 +189,26 @@ func (k *Core) noteWithheld(ctx context.Context, v any) {
 	}
 }
 
+// InputUndecodable starts the kept copy of input requests that couldn't
+// be decoded, which is their raw text, redacted and cut.
+const InputUndecodable = "[could not decode] "
+
+// maxUndecodable caps the raw text kept when input requests can't be
+// decoded.
+const maxUndecodable = 64 << 10
+
+// cut returns s cut to at most n bytes at the start of a character,
+// marked if it was cut.
+func cut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "…[truncated]"
+}
+
 // NoteInputRequests records that a tool result asking for more input was
 // withheld. raw is the JSON of what the server asked: its input requests
 // and request state. A copy, with secrets redacted, is kept for the audit
@@ -206,7 +226,15 @@ func (k *Core) NoteInputRequests(ctx context.Context, raw []byte) {
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {
-		return // nothing is kept rather than an unredacted copy
+		// Keep a trace anyway: the raw text, redacted as text, then cut.
+		s := string(raw)
+		if k.opts.Redactor != nil {
+			counts := redact.Counts{}
+			s = k.redactString(s, counts)
+			k.noteRedactions(ctx, counts)
+		}
+		n.WithheldText = InputUndecodable + cut(s, maxUndecodable)
+		return
 	}
 	if k.opts.Redactor != nil {
 		counts := redact.Counts{}

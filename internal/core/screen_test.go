@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/blashkar/portcullis/internal/inject"
 	"github.com/blashkar/portcullis/internal/model"
@@ -107,12 +108,17 @@ func TestNoteInputRequests(t *testing.T) {
 			t.Errorf("redactions = %v", n.Redacted)
 		}
 	}
-	// What can't be read isn't kept, rather than kept unredacted.
+	// What can't be decoded is kept as text, marked, redacted and cut.
 	k := New(Options{Redactor: redact.New(), KeepWithheld: true})
 	var n Note
-	k.NoteInputRequests(WithNote(context.Background(), &n), []byte(`{"broken": "`+token))
-	if !n.InputRequests || n.WithheldText != "" {
+	k.NoteInputRequests(WithNote(context.Background(), &n), []byte(`{"broken": "`+token+` `+strings.Repeat("é", maxUndecodable)))
+	if !n.InputRequests || !strings.HasPrefix(n.WithheldText, InputUndecodable+`{"broken": "[REDACTED:github_token]`) ||
+		strings.Contains(n.WithheldText, token) || n.Redacted.String() != "github_token" {
 		t.Errorf("note %+v", n)
+	}
+	if kept := strings.TrimPrefix(n.WithheldText, InputUndecodable); len(kept) > maxUndecodable+len("…[truncated]") ||
+		!strings.HasSuffix(kept, "…[truncated]") || !utf8.ValidString(kept) {
+		t.Errorf("kept %d bytes, ending %q", len(kept), kept[len(kept)-20:])
 	}
 	// No note in the context: nothing to do, and no panic.
 	k.NoteInputRequests(context.Background(), raw)
