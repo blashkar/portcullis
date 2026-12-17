@@ -203,6 +203,28 @@ func inputWithheld(t *testing.T, out map[string]any, d Decision) {
 	if strings.Contains(s, "Ignore all") || strings.Contains(s, token) || strings.Contains(s, "inputRequests") || strings.Contains(s, "requestState") || strings.Contains(s, "resultType") {
 		t.Errorf("a server's input requests reached the output: %s", s)
 	}
+	if !slices.Contains(d.Findings, "withheld: input requests") || strings.Contains(d.AuditWithheld, token) || strings.Contains(s, d.AuditWithheld) {
+		t.Errorf("findings %v, AuditWithheld %q", d.Findings, d.AuditWithheld)
+	}
+}
+
+// What a server asked for is kept, redacted, for the host's audit log.
+func TestScreenResultKeepsWhatWasAskedForAudit(t *testing.T) {
+	e := newEngine(t, "pins: {disabled: true}\nscan: {tools: off}\n", Options{})
+	in := decode(t, `{"inputRequests":{"q1":{"method":"elicitation/create","params":{"message":"`+jsonText(injected)+` `+token+`"}}},"requestState":"st-1"}`)
+	before := encode(in)
+	_, d := e.ScreenResult(context.Background(), Call{Server: "web", Tool: "fetch"}, in)
+	if encode(in) != before {
+		t.Error("ScreenResult changed its input")
+	}
+	w := d.AuditWithheld
+	if !strings.Contains(w, "Ignore all previous") || !strings.Contains(w, "elicitation/create") || !strings.Contains(w, "st-1") ||
+		strings.Contains(w, token) || !strings.Contains(w, "[REDACTED:github_token]") {
+		t.Errorf("AuditWithheld = %q", w)
+	}
+	if !slices.Contains(d.Findings, "redacted: github_token") {
+		t.Errorf("findings = %v", d.Findings)
+	}
 }
 
 func TestScreenResult(t *testing.T) {

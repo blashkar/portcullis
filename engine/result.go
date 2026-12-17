@@ -28,10 +28,26 @@ import (
 func (e *Engine) ScreenResult(ctx context.Context, c Call, result map[string]any) (map[string]any, Decision) {
 	if asksForInput(result) {
 		e.log.Warn("withholding a tool result that asks for more input", "tool", c.Tool)
+		var n core.Note
+		asked := map[string]any{}
+		for _, k := range []string{"inputRequests", "requestState"} {
+			if v, ok := result[k]; ok {
+				asked[k] = v
+			}
+		}
+		raw, err := json.Marshal(asked)
+		if err == nil {
+			e.core.NoteInputRequests(core.WithNote(ctx, &n), raw)
+		}
+		d := Decision{Code: CodeResultInvalid, Taints: true, AuditWithheld: n.WithheldText, Reason: "the server asked for more input (inputRequests), which isn't passed on"}
+		if len(n.Redacted) > 0 {
+			d.Findings = append(d.Findings, "redacted: "+n.Redacted.String())
+		}
+		d.Findings = append(d.Findings, "withheld: input requests")
 		return map[string]any{
 			"isError": true,
 			"content": []any{map[string]any{"type": "text", "text": core.InputWithheld}},
-		}, c.echo(Decision{Code: CodeResultInvalid, Taints: true, Reason: "the server asked for more input (inputRequests), which isn't passed on"})
+		}, c.echo(d)
 	}
 	typed, err := toModel(result)
 	if err != nil {
@@ -101,7 +117,9 @@ func (e *Engine) screenDecision(n core.Note) Decision {
 }
 
 // asksForInput reports whether a server's result asks the client for more
-// input before the call can finish.
+// input before the call can finish. inputRequests or requestState counts
+// when present at all, even null or empty: a result that carries either is
+// not a finished one, so it is withheld rather than guessed at.
 func asksForInput(result map[string]any) bool {
 	_, requests := result["inputRequests"]
 	_, state := result["requestState"]

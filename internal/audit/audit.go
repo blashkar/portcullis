@@ -50,7 +50,8 @@ type Event struct {
 	Findings string
 
 	// Withheld is the result, prompt or error text portcullis withheld
-	// from the client as a prompt injection, redacted and possibly
+	// from the client as a prompt injection, or the input a server asked
+	// for in a tool result withheld for asking, redacted and possibly
 	// truncated. It may hold instructions aimed at a model, so only Event
 	// returns it; Events reports just whether there is one, in HasWithheld.
 	Withheld    string

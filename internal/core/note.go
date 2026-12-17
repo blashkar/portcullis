@@ -20,7 +20,8 @@ type Note struct {
 	Injected  bool
 	Withheld  bool // the result was withheld as an injection
 	// InputRequests is set when a tool result asking for more input was
-	// withheld; nothing checks such requests.
+	// withheld; nothing checks such requests. WithheldText then holds
+	// what the server asked, redacted.
 	InputRequests bool
 	// WithheldText is what was withheld, redacted, for the audit log.
 	WithheldText string

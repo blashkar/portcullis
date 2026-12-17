@@ -170,7 +170,7 @@ func TestInputRequestsDontReachTheClient(t *testing.T) {
 					RequestState:  injected,
 				}, nil, nil
 			})
-			h := startWith(t, map[string]*mcp.Server{"web": up}, func(o *Options) { o.passInputRequests = pass })
+			h := startWith(t, map[string]*mcp.Server{"web": up}, func(o *Options) { o.passInputRequests, o.Redactor = pass, redact.New() })
 			for _, disabled := range []bool{false, true} {
 				var elicited atomic.Int64
 				c := mcp.NewClient(&mcp.Implementation{Name: "c", Version: "1"}, &mcp.ClientOptions{
@@ -210,10 +210,19 @@ func TestInputRequestsDontReachTheClient(t *testing.T) {
 				t.Error("the server got input responses nobody checked")
 			}
 			if pass {
-				if _, ok := h.rec.find(func(e audit.Event) bool {
+				e, ok := h.rec.find(func(e audit.Event) bool {
 					return e.Method == "tools/call" && strings.Contains(e.Findings, "withheld: input requests")
-				}); !ok {
-					t.Error("no audit event records the withheld input requests")
+				})
+				if !ok {
+					t.Fatal("no audit event records the withheld input requests")
+				}
+				// A person can see what was asked, with secrets redacted.
+				if !strings.Contains(e.Withheld, "Ignore all previous") || !strings.Contains(e.Withheld, "elicitation/create") ||
+					strings.Contains(e.Withheld, token) || !strings.Contains(e.Withheld, "[REDACTED:github_token]") {
+					t.Errorf("audit Withheld = %q", e.Withheld)
+				}
+				if strings.Contains(e.Result, "Ignore all") || strings.Contains(e.Result, token) {
+					t.Errorf("audit Result = %q", e.Result)
 				}
 			}
 		})
