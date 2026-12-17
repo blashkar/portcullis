@@ -230,6 +230,12 @@ func TestScreenResult(t *testing.T) {
 				t.Errorf("unchecked fields reached the output: %s", s)
 			}
 		}},
+		{"input requests dropped", warn, `{"content":[],"inputRequests":{"q1":{"method":"elicitation/create","params":{"message":"` + jsonText(injected) + ` ` + token + `","requestedSchema":{"type":"object"}}}},"requestState":"` + jsonText(injected) + `","resultType":"input_required"}`, func(t *testing.T, out map[string]any, _ Decision) {
+			s := encode(out)
+			if strings.Contains(s, "Ignore all") || strings.Contains(s, token) || strings.Contains(s, "inputRequests") || strings.Contains(s, "requestState") || strings.Contains(s, "resultType") {
+				t.Errorf("a server's input requests reached the output unchecked: %s", s)
+			}
+		}},
 		{"_meta in content checked and dropped", warn, `{"content":[` +
 			`{"type":"text","text":"hello","_meta":{"note":"` + jsonText(injected) + `","tok":"` + token + `"}},` +
 			`{"type":"resource","resource":{"uri":"notes://x","text":"fine","_meta":{"note":"` + jsonText(injected) + `","tok":"` + token + `"}},"_meta":{"tok":"` + token + `"}},` +

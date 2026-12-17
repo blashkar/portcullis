@@ -156,9 +156,12 @@ func CallToolResult(r *mcp.CallToolResult) (*model.CallToolResult, error) {
 }
 
 // ApplyCallToolResult writes what the checks may change back into dst,
-// keeping the fields model doesn't carry.
+// keeping the fields model doesn't carry. A server's input requests and
+// request state are cleared: nothing checks them, and an elicitation
+// message is text a client may show the model or the user.
 func ApplyCallToolResult(dst *mcp.CallToolResult, m *model.CallToolResult) {
 	dst.Meta, dst.Content, dst.StructuredContent, dst.IsError = mcp.Meta(m.Meta), sdkContents(m.Content), m.StructuredContent, m.IsError
+	dst.InputRequests, dst.RequestState = nil, ""
 }
 
 // SDKCallToolResult converts a tool result back, as a new value.
