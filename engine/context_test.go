@@ -38,7 +38,7 @@ func TestCallContextIsValidated(t *testing.T) {
 		}
 	}
 	good := Call{
-		Server: "s", Tool: "t", Caller: "spiffe://garrison.lab/agent/a", Task: "task 1", Taint: TaintTainted,
+		Server: "s", Tool: "t", Caller: "spiffe://example.org/agent/a", Task: "task 1", Taint: TaintTainted,
 		TaintSource: "agent:bob-2", DestPinned: map[string]bool{"to": true}, ID: "c-1",
 	}
 	if d := e.CheckCall(ctx, good); !d.Allowed || d.Caller != good.Caller || d.Task != good.Task || d.CallID != "c-1" {
