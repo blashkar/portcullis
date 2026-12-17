@@ -218,8 +218,17 @@ func (s *Server) guard(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if r.Method == http.MethodPost {
-			// Browsers say where a post comes from. Tools like curl don't,
-			// and can't be made to post by a web page.
+			// Browsers say where a post comes from: every current one sends
+			// Origin on a POST, so a post from another site is refused
+			// here, and it would also need the token. A post without
+			// Origin comes from a tool such as curl, which a web page
+			// can't make post. That tool already has the token and could
+			// send any Origin it liked, so requiring the header would
+			// stop nothing and only break scripted approvals.
+			//
+			// The dashboard serves plain HTTP on this machine. Behind a
+			// TLS front-end, browsers would send an https Origin, and
+			// these posts would be refused.
 			if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {
 				http.Error(w, "cross-origin request", http.StatusForbidden)
 				return
