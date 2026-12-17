@@ -247,3 +247,26 @@ func TestShowVersion(t *testing.T) {
 		t.Errorf("Version = %q, %v", v, err)
 	}
 }
+
+func TestOnThisMachine(t *testing.T) {
+	for host, want := range map[string]bool{
+		"":                           true,
+		"localhost":                  true,
+		"http://localhost:11434":     true,
+		"127.0.0.1":                  true,
+		"127.0.0.2:11434":            true,
+		"[::1]:11434":                true,
+		"192.0.2.10":                 false,
+		"https://ollama.example.org": false,
+		"localhost.example.org":      false,
+		"0.0.0.0":                    false,
+	} {
+		c, err := NewClient(host, nil)
+		if err != nil {
+			t.Fatalf("%q: %v", host, err)
+		}
+		if got := c.OnThisMachine(); got != want {
+			t.Errorf("OnThisMachine(%q) = %v, want %v", host, got, want)
+		}
+	}
+}

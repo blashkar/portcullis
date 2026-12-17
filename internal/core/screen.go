@@ -365,6 +365,9 @@ func StructuredStrings(v any) []string {
 func (k *Core) noteInjection(ctx context.Context, what string, v inject.Verdict) {
 	if v.GuardErr != nil {
 		k.log.Warn("guard model unavailable; using patterns only", "err", v.GuardErr)
+		if n := NoteFrom(ctx); n != nil {
+			n.GuardSkipped = true
+		}
 	}
 	summary := v.Summary()
 	if summary == "" {

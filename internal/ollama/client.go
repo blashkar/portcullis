@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -55,6 +56,16 @@ func FromEnv() (*Client, error) {
 // Host returns the server's base URL.
 func (c *Client) Host() string {
 	return c.base.String()
+}
+
+// OnThisMachine reports whether the server is on this machine: its host
+// is localhost or a loopback address.
+func (c *Client) OnThisMachine() bool {
+	if c.base.Hostname() == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(c.base.Hostname())
+	return err == nil && ip.IsLoopback()
 }
 
 func parseHost(s string) (*url.URL, error) {

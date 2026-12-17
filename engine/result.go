@@ -101,6 +101,9 @@ func (e *Engine) screenDecision(n core.Note) Decision {
 	if n.Injection != "" {
 		d.Findings = append(d.Findings, n.Injection)
 	}
+	if n.GuardSkipped {
+		d.Findings = append(d.Findings, FindingGuardSkipped)
+	}
 	switch {
 	case n.Withheld:
 		d.Code = CodeInjectBlocked

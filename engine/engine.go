@@ -13,6 +13,7 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,7 @@ import (
 	"github.com/blashkar/portcullis/internal/config"
 	"github.com/blashkar/portcullis/internal/core"
 	"github.com/blashkar/portcullis/internal/inject"
+	"github.com/blashkar/portcullis/internal/ollama"
 	"github.com/blashkar/portcullis/internal/pin"
 	"github.com/blashkar/portcullis/internal/policy"
 )
@@ -120,7 +122,25 @@ type Options struct {
 	// don't enforce. A Call.Hold can't be checked at startup: with no
 	// Approver, a held call is still refused when it's made.
 	RequireApproverForApprovalRules bool
+	// UseGuardModel lets the config's inject.guard section turn on the
+	// guard model: a local model, through Ollama, asked whether a result
+	// tries to steer the AI reading it. Without it, New refuses a config
+	// that enables the guard, so a config can't start sending results to a
+	// model by itself. Each Engine has its own guard, with its own cache,
+	// at most two requests to Ollama at once, and a 30-second pause after
+	// Ollama fails. A result the guard couldn't judge is checked with the
+	// patterns alone, and its Decision says so (FindingGuardSkipped).
+	UseGuardModel bool
+	// AllowRemoteGuard lets the guard's Ollama be on another machine. By
+	// default New refuses one whose host isn't localhost or a loopback
+	// address, since every result checked is sent to it.
+	AllowRemoteGuard bool
 }
+
+// FindingGuardSkipped is in Decision.Findings when the guard model was to
+// be asked about a result but couldn't answer (a timeout, an error, or a
+// pause after an earlier failure), so the patterns alone judged it.
+const FindingGuardSkipped = "guard: skipped (unavailable)"
 
 // DefaultPinPoll is how often the pin file is checked for changes.
 const DefaultPinPoll = 2 * time.Second
@@ -158,8 +178,22 @@ func New(cfg *Config, opts Options) (*Engine, error) {
 		opts.Logger = slog.New(slog.DiscardHandler)
 	}
 	c := cfg.c
-	if c.Inject.Guard.Enabled {
-		return nil, errors.New("engine: inject.guard isn't supported in the engine yet; turn it off to check with the patterns")
+	var guard *inject.Guard
+	if g := c.Inject.Guard; g.Enabled && c.Inject.Action != "off" {
+		if !opts.UseGuardModel {
+			return nil, errors.New("engine: inject.guard is on, but Options.UseGuardModel isn't set; set it to use the guard model, or turn the guard off to check with the patterns")
+		}
+		client, err := ollama.NewClient(cmp.Or(g.Host, os.Getenv("OLLAMA_HOST")), nil)
+		if err != nil {
+			return nil, fmt.Errorf("engine: inject.guard.host: %w", err)
+		}
+		if !client.OnThisMachine() {
+			if !opts.AllowRemoteGuard {
+				return nil, fmt.Errorf("engine: the guard model's Ollama (%s) isn't on this machine, and every result checked would be sent to it; set Options.AllowRemoteGuard to allow it", client.Host())
+			}
+			opts.Logger.Warn("the guard model's Ollama isn't on this machine: tool results will be sent to it", "host", client.Host())
+		}
+		guard = inject.NewGuard(client, inject.GuardOptions{Model: g.Model, Timeout: g.Timeout})
 	}
 	if opts.RequireScopedLimits {
 		for i, r := range c.Policy.Rules {
@@ -204,7 +238,7 @@ func New(cfg *Config, opts Options) (*Engine, error) {
 		if action == "" {
 			action = core.InjectWarn
 		}
-		co.Inject = core.InjectOptions{Detector: &inject.Detector{}, Action: action}
+		co.Inject = core.InjectOptions{Detector: &inject.Detector{Guard: guard, GuardAll: c.Inject.Guard.Check != "suspicious"}, Action: action}
 	}
 	pins := opts.Pins
 	if pins == nil && !c.Pins.Disabled {

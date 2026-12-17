@@ -18,7 +18,10 @@ type Note struct {
 	// and Injected is whether they judged it an injection.
 	Injection string
 	Injected  bool
-	Withheld  bool // the result was withheld as an injection
+	// GuardSkipped is set when the guard model was to be asked but
+	// couldn't answer, so the patterns alone judged the text.
+	GuardSkipped bool
+	Withheld     bool // the result was withheld as an injection
 	// InputRequests is set when a tool result asking for more input was
 	// withheld; nothing checks such requests. WithheldText then holds
 	// what the server asked, redacted.
