@@ -72,9 +72,28 @@ func (a *Approvals) Decide(id string, approve bool, by string) error {
 	return a.b.DecideBy(id, approve, by)
 }
 
+// Get returns the waiting call with the given ID, as Pending lists it.
+// It reports false for an ID that isn't waiting.
+func (a *Approvals) Get(id string) (PendingApproval, bool) {
+	r, ok := a.b.Get(id)
+	if !ok {
+		return PendingApproval{}, false
+	}
+	return PendingApproval{ID: r.ID, Time: r.Time, Expires: r.Expires, Request: publicRequest(r)}, true
+}
+
 // Ask and Timeout make Approvals an Approver.
 func (a *Approvals) Ask(ctx context.Context, r ApprovalRequest) ApprovalOutcome {
-	return ApprovalOutcome(a.b.Ask(ctx, internalRequest(r)))
+	o, _ := a.AskBy(ctx, r)
+	return o
+}
+
+// AskBy is Ask that also returns who decided, as Decide was told; "" if
+// nobody did. It makes Approvals an ApproverBy, so a host's Approver that
+// wraps one can pass who decided on.
+func (a *Approvals) AskBy(ctx context.Context, r ApprovalRequest) (ApprovalOutcome, string) {
+	o, by := a.b.AskBy(ctx, internalRequest(r))
+	return ApprovalOutcome(o), by
 }
 
 // Timeout returns how long a call waits for a decision.

@@ -179,3 +179,158 @@ func TestPendingIsACopy(t *testing.T) {
 		t.Errorf("Forward = %s", d.Forward)
 	}
 }
+
+// wrapping is a host's Approver that records each request, then asks an
+// Approvals: the engine must still get who decided.
+type wrapping struct {
+	*Approvals
+	asked chan ApprovalRequest
+}
+
+func (w wrapping) AskBy(ctx context.Context, r ApprovalRequest) (ApprovalOutcome, string) {
+	w.asked <- r
+	return w.Approvals.AskBy(ctx, r)
+}
+
+// onlyAsk is an Approver without AskBy.
+type onlyAsk struct{ a *Approvals }
+
+func (o onlyAsk) Ask(ctx context.Context, r ApprovalRequest) ApprovalOutcome { return o.a.Ask(ctx, r) }
+
+func (o onlyAsk) Timeout() time.Duration { return o.a.Timeout() }
+
+func TestWrappingApproverKeepsWhoDecided(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		wrap   func(*Approvals) Approver
+		wantBy string
+	}{
+		{"ApproverBy", func(a *Approvals) Approver { return wrapping{a, make(chan ApprovalRequest, 1)} }, "alice"},
+		{"Ask only", func(a *Approvals) Approver { return onlyAsk{a} }, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			a := NewApprovals(ApprovalOptions{Timeout: time.Minute})
+			e := newEngine(t, approvalPolicy, Options{Approver: c.wrap(a)})
+			done := make(chan Decision, 1)
+			go func() {
+				done <- e.CheckCall(context.Background(), Call{Server: "sim", Tool: "send_email", Args: map[string]any{}, ID: "call-1"})
+			}()
+			p := waitPending(t, a, 1)[0]
+			if err := a.Decide(p.ID, true, "alice"); err != nil {
+				t.Fatal(err)
+			}
+			d := <-done
+			if !d.Allowed || d.Approval == nil || d.Approval.By != c.wantBy {
+				t.Errorf("decision = %+v %+v; want By %q", d, d.Approval, c.wantBy)
+			}
+		})
+	}
+}
+
+func TestApprovalsAskByAndGet(t *testing.T) {
+	a := NewApprovals(ApprovalOptions{Timeout: time.Minute})
+	type result struct {
+		o  ApprovalOutcome
+		by string
+	}
+	done := make(chan result, 1)
+	go func() {
+		o, by := a.AskBy(context.Background(), ApprovalRequest{Tool: "send_email", Server: "sim", Rule: HoldRule, Hold: "tainted send", CallID: "call-1"})
+		done <- result{o, by}
+	}()
+	p := waitPending(t, a, 1)[0]
+	got, ok := a.Get(p.ID)
+	if !ok || got.ID != p.ID || got.Request.CallID != "call-1" || got.Request.Rule != HoldRule || !got.Expires.Equal(p.Expires) {
+		t.Errorf("Get = %+v, %v; Pending had %+v", got, ok, p)
+	}
+	if _, ok := a.Get("call-1"); ok {
+		t.Error("Get found a call by the host's ID")
+	}
+	got.Request.DestPinned = map[string]bool{"to": true}
+	if again, _ := a.Get(p.ID); again.Request.DestPinned != nil {
+		t.Error("Get shares its request with the caller")
+	}
+	if err := a.Decide(p.ID, false, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if r := <-done; r.o != Denied || r.by != "bob" {
+		t.Errorf("AskBy = %v, %q", r.o, r.by)
+	}
+	if _, ok := a.Get(p.ID); ok {
+		t.Error("Get found a decided call")
+	}
+}
+
+func TestHeldCallNamesHoldRule(t *testing.T) {
+	a := NewApprovals(ApprovalOptions{Timeout: time.Minute})
+	e := newEngine(t, "pins: {disabled: true}\nscan: {tools: off}\n", Options{Approver: a})
+	done := make(chan Decision, 1)
+	go func() {
+		done <- e.CheckCall(context.Background(), Call{Server: "sim", Tool: "send_email", Args: map[string]any{}, Hold: "tainted send"})
+	}()
+	p := waitPending(t, a, 1)[0]
+	if p.Request.Rule != HoldRule {
+		t.Errorf("request rule = %q", p.Request.Rule)
+	}
+	if err := a.Decide(p.ID, false, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if d := <-done; d.Rule != HoldRule {
+		t.Errorf("decision rule = %q", d.Rule)
+	}
+}
+
+func TestConfigApprovalRules(t *testing.T) {
+	for policy, want := range map[string]string{
+		"": "",
+		"policy: {rules: [{name: a, tool: x, action: require_approval}, {name: b, tool: y, action: deny}, {name: c, tool: z, action: require_approval}]}": "a,c",
+		"policy: {rules: [{name: a, tool: x, action: require_approval, log_only: true}, {tool: z, action: require_approval}]}":                            "rule 2",
+		"policy: {log_only: true, rules: [{name: a, tool: x, action: require_approval}]}":                                                                 "",
+	} {
+		cfg, err := Parse([]byte(policy), t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(cfg.ApprovalRules(), ","); got != want {
+			t.Errorf("%s: ApprovalRules = %q, want %q", policy, got, want)
+		}
+	}
+}
+
+// fixedBy approves every call and says it was by.
+type fixedBy string
+
+func (f fixedBy) Ask(context.Context, ApprovalRequest) ApprovalOutcome { return Approved }
+func (f fixedBy) Timeout() time.Duration                               { return time.Minute }
+func (f fixedBy) AskBy(context.Context, ApprovalRequest) (ApprovalOutcome, string) {
+	return Approved, string(f)
+}
+
+// An ApproverBy's who-decided is held to Decide's rules; breaking them
+// denies the call.
+func TestApproverByMustSayWhoDecidedPlainly(t *testing.T) {
+	for _, c := range []struct {
+		by      string
+		allowed bool
+	}{
+		{"alice", true},
+		{"", true},
+		{"alice\nbob", false},
+		{"x\u202e", false},
+		{"\x1b[31malice", false},
+		{strings.Repeat("b", 65), false},
+	} {
+		e := newEngine(t, approvalPolicy, Options{Approver: fixedBy(c.by)})
+		d := e.CheckCall(context.Background(), Call{Server: "sim", Tool: "send_email", Args: map[string]any{}})
+		if d.Allowed != c.allowed || d.Approval == nil {
+			t.Errorf("by %q: decision = %+v %+v", c.by, d, d.Approval)
+			continue
+		}
+		if want := map[bool]string{true: c.by, false: ""}[c.allowed]; d.Approval.By != want {
+			t.Errorf("by %q: Approval.By = %q, want %q", c.by, d.Approval.By, want)
+		}
+		if !c.allowed && (d.Approval.Outcome != Denied || d.Code != CodeApprovalDenied) {
+			t.Errorf("by %q: %v %v, want denied", c.by, d.Approval.Outcome, d.Code)
+		}
+	}
+}
