@@ -189,7 +189,7 @@ func New(cfg *Config, opts Options) (*Engine, error) {
 	case *Approvals:
 		co.Approver = a.b // the broker itself, so who decided comes back too
 	case ApproverBy:
-		co.Approver = approverByAdapter{approverAdapter{a}}
+		co.Approver = approverByAdapter{approverAdapter{a}, opts.Logger}
 	default:
 		co.Approver = approverAdapter{a}
 	}

@@ -196,7 +196,8 @@ func (w wrapping) AskBy(ctx context.Context, r ApprovalRequest) (ApprovalOutcome
 type onlyAsk struct{ a *Approvals }
 
 func (o onlyAsk) Ask(ctx context.Context, r ApprovalRequest) ApprovalOutcome { return o.a.Ask(ctx, r) }
-func (o onlyAsk) Timeout() time.Duration                                     { return o.a.Timeout() }
+
+func (o onlyAsk) Timeout() time.Duration { return o.a.Timeout() }
 
 func TestWrappingApproverKeepsWhoDecided(t *testing.T) {
 	for _, c := range []struct {
@@ -292,6 +293,44 @@ func TestConfigApprovalRules(t *testing.T) {
 		}
 		if got := strings.Join(cfg.ApprovalRules(), ","); got != want {
 			t.Errorf("%s: ApprovalRules = %q, want %q", policy, got, want)
+		}
+	}
+}
+
+// fixedBy approves every call and says it was by.
+type fixedBy string
+
+func (f fixedBy) Ask(context.Context, ApprovalRequest) ApprovalOutcome { return Approved }
+func (f fixedBy) Timeout() time.Duration                               { return time.Minute }
+func (f fixedBy) AskBy(context.Context, ApprovalRequest) (ApprovalOutcome, string) {
+	return Approved, string(f)
+}
+
+// An ApproverBy's who-decided is held to Decide's rules; breaking them
+// denies the call.
+func TestApproverByMustSayWhoDecidedPlainly(t *testing.T) {
+	for _, c := range []struct {
+		by      string
+		allowed bool
+	}{
+		{"alice", true},
+		{"", true},
+		{"alice\nbob", false},
+		{"x\u202e", false},
+		{"\x1b[31malice", false},
+		{strings.Repeat("b", 65), false},
+	} {
+		e := newEngine(t, approvalPolicy, Options{Approver: fixedBy(c.by)})
+		d := e.CheckCall(context.Background(), Call{Server: "sim", Tool: "send_email", Args: map[string]any{}})
+		if d.Allowed != c.allowed || d.Approval == nil {
+			t.Errorf("by %q: decision = %+v %+v", c.by, d, d.Approval)
+			continue
+		}
+		if want := map[bool]string{true: c.by, false: ""}[c.allowed]; d.Approval.By != want {
+			t.Errorf("by %q: Approval.By = %q, want %q", c.by, d.Approval.By, want)
+		}
+		if !c.allowed && (d.Approval.Outcome != Denied || d.Code != CodeApprovalDenied) {
+			t.Errorf("by %q: %v %v, want denied", c.by, d.Approval.Outcome, d.Code)
 		}
 	}
 }

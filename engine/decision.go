@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/blashkar/portcullis/internal/approval"
@@ -188,6 +189,9 @@ type Approver interface {
 // ApproverBy is an Approver that also says who decided. When
 // Options.Approver implements it, the engine calls AskBy instead of Ask,
 // and who decided comes back in Decision.Approval.By as AskBy returned it.
+// As with Approvals.Decide, who decided must be printable text of at most
+// 64 bytes, or empty; otherwise the call is denied, with By empty, and the
+// engine logs a warning.
 // *Approvals implements it, so an Approver that wraps one, to record each
 // request before it waits for instance, can pass who decided on.
 type ApproverBy interface {
@@ -207,9 +211,18 @@ func (a approverAdapter) Ask(ctx context.Context, r approval.Request) approval.O
 
 func (a approverAdapter) Timeout() time.Duration { return a.a.Timeout() }
 
-type approverByAdapter struct{ approverAdapter }
+type approverByAdapter struct {
+	approverAdapter
+	log *slog.Logger
+}
 
 func (a approverByAdapter) AskBy(ctx context.Context, r approval.Request) (approval.Outcome, string) {
 	o, by := a.a.(ApproverBy).AskBy(ctx, publicRequest(r))
+	if err := printable(by, 64); err != nil {
+		// The Approver broke its contract, so its decision can't be
+		// trusted either.
+		a.log.Warn("denying a call: the Approver said who decided in a way the engine refuses", "tool", r.Tool, "err", err)
+		return approval.Denied, ""
+	}
 	return approval.Outcome(o), by
 }
