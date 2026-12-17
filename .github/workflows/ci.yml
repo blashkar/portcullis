@@ -21,12 +21,17 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: go vet ./...
+      # The tags add the evaluation tests that need fetched data or a model;
+      # they aren't run here, but they must keep compiling and pass vet and
+      # lint, since published numbers come from them. No file is left out
+      # by these tags, so this covers the untagged code too.
+      - run: go vet -tags outside,ollama ./...
       - run: make deps-check
       - run: go test -race -coverprofile=coverage.out ./...
       - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
+          args: --build-tags=outside,ollama
       - run: make vuln
 
   # A short fuzzing pass over the parsers and checks that take input from
