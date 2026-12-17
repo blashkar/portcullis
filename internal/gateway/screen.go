@@ -37,6 +37,16 @@ func (g *Gateway) screenToolResult(ctx context.Context, tool string, res *mcp.Ca
 	if res == nil {
 		return nil
 	}
+	if res.InputRequests != nil || res.RequestState != "" || res.NeedsInput() {
+		// Elicitation messages and the like are text nothing checks, and
+		// passing on only the rest would turn the request into an empty
+		// success.
+		g.log.Warn("withholding a tool result that asks for more input", "tool", tool)
+		if n := core.NoteFrom(ctx); n != nil {
+			n.InputRequests = true
+		}
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: core.InputWithheld}}}
+	}
 	m, err := mcpadapt.CallToolResult(res)
 	if err != nil {
 		g.log.Warn("withholding a tool result portcullis can't read", "tool", tool, "err", err)

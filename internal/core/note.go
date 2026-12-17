@@ -19,6 +19,9 @@ type Note struct {
 	Injection string
 	Injected  bool
 	Withheld  bool // the result was withheld as an injection
+	// InputRequests is set when a tool result asking for more input was
+	// withheld; nothing checks such requests.
+	InputRequests bool
 	// WithheldText is what was withheld, redacted, for the audit log.
 	WithheldText string
 	// Approval is how a call that needed a person's approval ended, and

@@ -21,8 +21,18 @@ import (
 //     dropped, since nothing checked them;
 //   - or, if it was withheld (Decision.Allowed is false), an error result
 //     saying so. A result that can't be read as a tool result is withheld
-//     too.
+//     too, and so is one in which the server asks for more input before
+//     it finishes (inputRequests, requestState or resultType
+//     input_required), with CodeResultInvalid: nothing checks those
+//     requests, and the result has nothing else to pass on.
 func (e *Engine) ScreenResult(ctx context.Context, c Call, result map[string]any) (map[string]any, Decision) {
+	if asksForInput(result) {
+		e.log.Warn("withholding a tool result that asks for more input", "tool", c.Tool)
+		return map[string]any{
+			"isError": true,
+			"content": []any{map[string]any{"type": "text", "text": core.InputWithheld}},
+		}, c.echo(Decision{Code: CodeResultInvalid, Taints: true, Reason: "the server asked for more input (inputRequests), which isn't passed on"})
+	}
 	typed, err := toModel(result)
 	if err != nil {
 		e.log.Warn("withholding a tool result that can't be read", "tool", c.Tool, "err", err)
@@ -88,6 +98,14 @@ func (e *Engine) screenDecision(n core.Note) Decision {
 		d.Code = CodeResultClean
 	}
 	return d
+}
+
+// asksForInput reports whether a server's result asks the client for more
+// input before the call can finish.
+func asksForInput(result map[string]any) bool {
+	_, requests := result["inputRequests"]
+	_, state := result["requestState"]
+	return requests || state || result["resultType"] == "input_required"
 }
 
 // withheldResult is what's sent in place of a result that is withheld.
