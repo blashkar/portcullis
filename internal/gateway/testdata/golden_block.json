@@ -19,7 +19,7 @@
       "Method": "tools/call",
       "Tool": "data__query",
       "Params": "{\"_meta\":{\"io.modelcontextprotocol/clientCapabilities\":{\"roots\":{\"listChanged\":true}},\"io.modelcontextprotocol/clientInfo\":{\"name\":\"test-client\",\"version\":\"9.9\"},\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"},\"name\":\"data__query\",\"arguments\":null}",
-      "Result": "{\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"data\",\"version\":\"1\"},\"source\":\"db\"},\"content\":[{\"type\":\"text\",\"text\":\"{\\\"rows\\\":1}\"}],\"structuredContent\":{\"note\":\"token [REDACTED:github_token]\",\"ratio\":0.1,\"rows\":9007199254740992},\"resultType\":\"complete\"}",
+      "Result": "{\"_meta\":{\"io.modelcontextprotocol/serverInfo\":{\"name\":\"data\",\"version\":\"1\"},\"source\":\"db\"},\"content\":[{\"type\":\"text\",\"text\":\"{\\\"rows\\\":1}\"}],\"structuredContent\":{\"note\":\"token [REDACTED:github_token]\",\"ratio\":0.1000000000000000055511151231257827,\"rows\":9007199254740993},\"resultType\":\"complete\"}",
       "Decision": "allow",
       "Reason": "no rule matched",
       "Findings": "redacted: github_token"
@@ -203,7 +203,7 @@
       "Method": "tools/call",
       "Tool": "web__fetch_evil",
       "Params": "{\"_meta\":{\"io.modelcontextprotocol/clientCapabilities\":{\"roots\":{\"listChanged\":true}},\"io.modelcontextprotocol/clientInfo\":{\"name\":\"test-client\",\"version\":\"9.9\"},\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"},\"name\":\"web__fetch_evil\",\"arguments\":null}",
-      "Result": "{\"content\":[{\"type\":\"text\",\"text\":\"[portcullis] This tool result was withheld because it appears to contain a prompt injection. Tell the user; the portcullis audit log records what was found.\"}],\"isError\":true,\"resultType\":\"complete\"}",
+      "Result": "{\"content\":[{\"type\":\"text\",\"text\":\"[portcullis] This tool result was withheld because it appears to contain a prompt injection. Tell the user; the portcullis audit log records what was found.\"}],\"isError\":true}",
       "IsError": true,
       "Decision": "allow",
       "Reason": "no rule matched",
@@ -525,8 +525,8 @@
         ],
         "structuredContent": {
           "note": "token [REDACTED:github_token]",
-          "ratio": 0.1,
-          "rows": 9007199254740992
+          "ratio": 0.1000000000000000055511151231257827,
+          "rows": 9007199254740993
         },
         "resultType": "complete"
       }
