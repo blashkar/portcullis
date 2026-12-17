@@ -100,7 +100,7 @@ demo: build sandbox-evil
 OUTSIDE_DIR := internal/inject/testdata/outside
 outside-data:
 	@mkdir -p $(OUTSIDE_DIR)/data
-	@grep -v '^#' $(OUTSIDE_DIR)/manifest.txt | while read -r sum name url; do \
+	@grep -v -e '^#' -e '^$$' $(OUTSIDE_DIR)/manifest.txt | while read -r sum name url; do \
 		f=$(OUTSIDE_DIR)/data/$$name; \
 		if [ ! -f "$$f" ] || ! echo "$$sum  $$f" | shasum -a 256 -c --status; then \
 			curl -sSfL -o "$$f.tmp" "$$url" && mv "$$f.tmp" "$$f" || exit 1; \
