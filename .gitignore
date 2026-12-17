@@ -14,3 +14,6 @@ portcullis.dashboard
 /demo/demo.pins.json*
 /demo/portcullis.dashboard
 /demo/serve.log
+
+# Outside evaluation sets, fetched by make outside-data
+/internal/inject/testdata/outside/data/

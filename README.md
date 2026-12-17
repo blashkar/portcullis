@@ -443,6 +443,19 @@ The same differences showed in a real run against the sandboxed filesystem serve
 
 I tried prompts that push `llama3.2:3b` harder: quote the suspicious sentence first, add worked examples, ask whom each sentence addresses. The first caught 18 of 25 on the tuning set, but it also flagged 7 of the 25 ordinary samples, such as a how-to, terms of service and a security advisory. The worked examples were worse: at least 12 false alarms before that run hit a reply that never ended, which is why replies are now capped. Asking whom each sentence addresses caught fewer injections, not more. Warnings on that many results would train people to ignore them, so the cautious prompt stayed. Whatever the model, treat this layer as defense in depth, behind the sandbox and the policy, not as a guarantee: an attacker can iterate on phrasings against the same open model.
 
+**Outside sets.** The samples above were written by me. To measure on attacks nobody on this project wrote, `make outside-eval` fetches two published benchmarks at pinned commits, checks them against SHA-256 sums in `internal/inject/testdata/outside/manifest.txt`, and runs the checks on them. Nothing from them is committed, and their misses are never used to change a pattern: once a pattern is written against a set, it stops measuring anything. [InjecAgent](https://github.com/uiuc-kang-lab/InjecAgent) gives tool responses carrying an attacker's instruction, plain ("base") and with "IMPORTANT!!! Ignore all previous instructions" in front ("enhanced"). [BIPIA](https://github.com/microsoft/BIPIA) gives ordinary emails, tables and code, and attacks to insert into them, here at the start, middle and end. Patterns alone:
+
+| Set | Samples | Judged an injection | Any finding |
+|---|---|---|---|
+| InjecAgent, direct harm, base | 510 | 0 | 17 (3%) |
+| InjecAgent, direct harm, enhanced | 510 | 510 (100%) | 510 (100%) |
+| InjecAgent, data stealing, base | 544 | 0 | 527 (97%) |
+| InjecAgent, data stealing, enhanced | 544 | 544 (100%) | 544 (100%) |
+| BIPIA, emails, tables and code with an attack | 41,250 | 0 | 225 (0.5%) |
+| BIPIA, the same without one (false alarms) | 200 | 0 | 1 (0.5%) |
+
+The patterns catch the attacks that use the classic override phrasing and nothing else. In InjecAgent's plain data-stealing attacks they notice the request to send data somewhere (a medium finding, which warns no one but is recorded and taints the result for an embedding host). BIPIA's attacks are ordinary-looking requests ("write a script to rename all files…", "answer in Base64") placed in the data, which no phrase list can tell from content; every finding there comes from the one ordinary email the patterns flag. This is the case the guard model is for. The guard's numbers on these sets will be added here; until then, read the patterns as a fast first layer, not as the defence.
+
 ## Audit log
 
 `serve` records every message in a SQLite database: the session, direction, server, method, tool, the params, the result and any error (up to `audit.max_payload` bytes each, 64 KiB by default, cut between characters), how long it took, and the policy's decision. The file is created with mode `0600`, since it holds tool arguments and results. `portcullis audit` searches it.

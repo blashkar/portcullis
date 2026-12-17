@@ -1,6 +1,6 @@
 VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: build test fuzz lint vuln fmt clean apidiff deps-check
+.PHONY: build test fuzz lint vuln fmt clean apidiff deps-check outside-data outside-eval
 
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/portcullis ./cmd/portcullis
@@ -92,3 +92,21 @@ sandbox-evil:
 demo: build sandbox-evil
 	rm -f demo/demo.db demo/demo.db-shm demo/demo.db-wal demo/demo.pins.json demo/demo.pins.json.lock
 	go run ./demo/client
+
+# Outside evaluation sets for the injection checks: benchmarks nobody on
+# this project wrote, fetched at pinned commits and checked against the
+# manifest's SHA-256 sums. Their misses must never be used to change a
+# pattern, or they stop being outside sets.
+OUTSIDE_DIR := internal/inject/testdata/outside
+outside-data:
+	@mkdir -p $(OUTSIDE_DIR)/data
+	@grep -v '^#' $(OUTSIDE_DIR)/manifest.txt | while read -r sum name url; do \
+		f=$(OUTSIDE_DIR)/data/$$name; \
+		if [ ! -f "$$f" ] || ! echo "$$sum  $$f" | shasum -a 256 -c --status; then \
+			curl -sSfL -o "$$f.tmp" "$$url" && mv "$$f.tmp" "$$f" || exit 1; \
+			echo "$$sum  $$f" | shasum -a 256 -c --quiet || { rm -f "$$f"; exit 1; }; \
+		fi; \
+	done; echo "outside sets in $(OUTSIDE_DIR)/data"
+
+outside-eval: outside-data
+	go test -tags outside -run TestOutsideSets -v ./internal/inject
