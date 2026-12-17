@@ -108,6 +108,7 @@ func (g *Guard) Check(ctx context.Context, text string) (GuardVerdict, error) {
 	if down {
 		return GuardVerdict{}, ErrGuardDown
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
 
@@ -116,9 +117,10 @@ func (g *Guard) Check(ctx context.Context, text string) (GuardVerdict, error) {
 	for _, c := range chunks {
 		r, cached, err := g.checkChunk(ctx, c)
 		if err != nil {
-			// A client that gave up on its call says nothing about Ollama;
-			// a timeout or an error does.
-			if !errors.Is(ctx.Err(), context.Canceled) {
+			// A caller that gave up on its call, or whose own deadline
+			// passed, says nothing about Ollama; the guard's timeout or an
+			// error does.
+			if parent.Err() == nil {
 				g.mu.Lock()
 				g.downUntil = g.now().Add(backoff)
 				g.mu.Unlock()
