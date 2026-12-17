@@ -166,7 +166,7 @@ type ApprovalRequest struct {
 	Tool   string
 	Server string
 	Args   json.RawMessage // exactly what will be sent if it's approved
-	Rule   string          // the rule that asked for approval; "hold" when the host did
+	Rule   string          // the rule that asked for approval; HoldRule when the host did
 	Reason string          // the rule's reason, if it has one
 
 	Caller      string
@@ -185,6 +185,20 @@ type Approver interface {
 	Timeout() time.Duration
 }
 
+// ApproverBy is an Approver that also says who decided. When
+// Options.Approver implements it, the engine calls AskBy instead of Ask,
+// and who decided comes back in Decision.Approval.By as AskBy returned it.
+// *Approvals implements it, so an Approver that wraps one, to record each
+// request before it waits for instance, can pass who decided on.
+type ApproverBy interface {
+	Approver
+	AskBy(ctx context.Context, r ApprovalRequest) (ApprovalOutcome, string)
+}
+
+// HoldRule is the rule named in Decision.Rule and ApprovalRequest.Rule
+// when a call is held because the host set Call.Hold.
+const HoldRule = core.HoldRule
+
 type approverAdapter struct{ a Approver }
 
 func (a approverAdapter) Ask(ctx context.Context, r approval.Request) approval.Outcome {
@@ -192,3 +206,10 @@ func (a approverAdapter) Ask(ctx context.Context, r approval.Request) approval.O
 }
 
 func (a approverAdapter) Timeout() time.Duration { return a.a.Timeout() }
+
+type approverByAdapter struct{ approverAdapter }
+
+func (a approverByAdapter) AskBy(ctx context.Context, r approval.Request) (approval.Outcome, string) {
+	o, by := a.a.(ApproverBy).AskBy(ctx, publicRequest(r))
+	return approval.Outcome(o), by
+}

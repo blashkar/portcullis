@@ -396,15 +396,26 @@ func (p *Policy) NeedsApproval() bool {
 // person's approval, or "" if none does. log_only rules, and a log_only
 // policy, never ask.
 func (p *Policy) ApprovalRule() string {
-	if p == nil || p.logOnly {
-		return ""
-	}
-	for _, r := range p.rules {
-		if r.action == RequireApproval && !r.logOnly {
-			return r.name
-		}
+	if names := p.ApprovalRules(); len(names) > 0 {
+		return names[0]
 	}
 	return ""
+}
+
+// ApprovalRules returns the names of the enforced rules that ask for a
+// person's approval, in order. log_only rules, and a log_only policy,
+// never ask.
+func (p *Policy) ApprovalRules() []string {
+	if p == nil || p.logOnly {
+		return nil
+	}
+	var out []string
+	for _, r := range p.rules {
+		if r.action == RequireApproval && !r.logOnly {
+			out = append(out, r.name)
+		}
+	}
+	return out
 }
 
 // Unused returns the names of the rules whose tool patterns match none of

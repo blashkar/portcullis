@@ -82,6 +82,18 @@ func Parse(data []byte, dir string) (*Config, error) {
 	return &Config{c: c, dir: dir}, nil
 }
 
+// ApprovalRules returns the names of the policy's enforced rules that ask
+// for a person's approval, in order, as New would compile them. log_only
+// rules, and a log_only policy, are left out: they never hold a call. A
+// call the host holds with Call.Hold isn't a rule and isn't listed.
+func (c *Config) ApprovalRules() []string {
+	pol, err := c.c.CompilePolicy()
+	if err != nil { // Parse compiled it already
+		return nil
+	}
+	return pol.ApprovalRules()
+}
+
 // Options configure an Engine beyond its Config.
 type Options struct {
 	// Approver is asked about calls a rule says need approval. Without
@@ -176,6 +188,8 @@ func New(cfg *Config, opts Options) (*Engine, error) {
 	case nil:
 	case *Approvals:
 		co.Approver = a.b // the broker itself, so who decided comes back too
+	case ApproverBy:
+		co.Approver = approverByAdapter{approverAdapter{a}}
 	default:
 		co.Approver = approverAdapter{a}
 	}
