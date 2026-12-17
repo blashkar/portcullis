@@ -395,3 +395,76 @@ func TestCheckPrompt(t *testing.T) {
 		t.Errorf("tool result verdict = %+v", v)
 	}
 }
+
+func TestGuardCacheEvictsTheLeastRecentlyUsed(t *testing.T) {
+	f := &fakeOllama{}
+	g := newGuard(t, f, GuardOptions{})
+	ctx := context.Background()
+	check := func(s string) {
+		t.Helper()
+		if _, err := g.Check(ctx, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("text kept")
+	check("text dropped")
+	// Fill the cache, using "text kept" along the way so it stays recent.
+	for i := range cacheSize - 1 {
+		check(fmt.Sprintf("filler %d", i))
+		if i == cacheSize/2 {
+			check("text kept")
+		}
+	}
+	calls := f.calls.Load()
+	if v, _ := g.Check(ctx, "text kept"); !v.Cached {
+		t.Error("a recently used answer was evicted")
+	}
+	if v, _ := g.Check(ctx, "text dropped"); v.Cached || f.calls.Load() != calls+1 {
+		t.Errorf("the least recently used answer wasn't evicted: %+v", v)
+	}
+	if n := g.order.Len(); n != cacheSize || len(g.cache) != cacheSize {
+		t.Errorf("cache holds %d (%d keys), want %d", n, len(g.cache), cacheSize)
+	}
+}
+
+func TestGuardSameTextAtOnceIsCachedOnce(t *testing.T) {
+	f := &fakeOllama{}
+	f.delay.Store(int64(20 * time.Millisecond))
+	g := newGuard(t, f, GuardOptions{Concurrency: 2})
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			if _, err := g.Check(context.Background(), "the same text"); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if g.order.Len() != 1 || len(g.cache) != 1 {
+		t.Errorf("cache holds %d entries (%d keys), want 1", g.order.Len(), len(g.cache))
+	}
+}
+
+func TestGuardCallerGivingUpWhileWaitingIsNotAFailure(t *testing.T) {
+	f := &fakeOllama{}
+	f.delay.Store(int64(200 * time.Millisecond))
+	g := newGuard(t, f, GuardOptions{Concurrency: 1})
+	busy := make(chan struct{})
+	go func() {
+		defer close(busy)
+		_, _ = g.Check(context.Background(), "holds the only slot")
+	}()
+	for f.inFlight.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := g.Check(ctx, "waits for a slot"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	<-busy
+	f.delay.Store(0)
+	if _, err := g.Check(context.Background(), "next"); err != nil {
+		t.Errorf("giving up while waiting put the guard in backoff: %v", err)
+	}
+}
