@@ -78,6 +78,11 @@ type Options struct {
 
 	// OnClientInfo is called once the client has said who it is.
 	OnClientInfo func(name, version string)
+
+	// passInputRequests, for tests, has the client to each upstream pass a
+	// server's input requests on in its results, rather than the SDK
+	// fulfilling them, so the gateway's own check on them is exercised.
+	passInputRequests bool
 }
 
 // Gateway is the aggregating MCP server.
@@ -173,9 +178,17 @@ func (g *Gateway) Connect(ctx context.Context, name string, t mcp.Transport) err
 		})
 	}
 	refreshTools, refreshPrompts, refreshResources := refresher(g.syncTools), refresher(g.syncPrompts), refresher(g.syncResources)
+	var mrtr *mcp.MultiRoundTripOptions
+	if g.opts.passInputRequests {
+		mrtr = &mcp.MultiRoundTripOptions{Disabled: true}
+	}
 	client := mcp.NewClient(&mcp.Implementation{Name: "portcullis", Version: g.opts.Version}, &mcp.ClientOptions{
 		// No roots: portcullis doesn't expose the client's filesystem to upstreams.
-		Capabilities:               &mcp.ClientCapabilities{},
+		Capabilities: &mcp.ClientCapabilities{},
+		// With no elicitation or sampling handler, the SDK fails a call
+		// whose server asks for input; screenToolResult withholds such a
+		// result too.
+		MultiRoundTrip:             mrtr,
 		ToolListChangedHandler:     func(context.Context, *mcp.ToolListChangedRequest) { refreshTools() },
 		PromptListChangedHandler:   func(context.Context, *mcp.PromptListChangedRequest) { refreshPrompts() },
 		ResourceListChangedHandler: func(context.Context, *mcp.ResourceListChangedRequest) { refreshResources() },
@@ -539,6 +552,9 @@ func (g *Gateway) observe(dir string) mcp.Middleware {
 			}
 			if note.Injection != "" {
 				findings = append(findings, note.Injection)
+			}
+			if note.InputRequests {
+				findings = append(findings, "withheld: input requests")
 			}
 			e.Findings = strings.Join(findings, "; ")
 			e.Withheld = note.WithheldText

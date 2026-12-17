@@ -192,6 +192,19 @@ func encode(v any) string {
 	return string(b)
 }
 
+// inputWithheld checks that a result asking for more input was withheld,
+// with a signal for the host and none of the server's request in it.
+func inputWithheld(t *testing.T, out map[string]any, d Decision) {
+	t.Helper()
+	s := encode(out)
+	if d.Allowed || d.Code != CodeResultInvalid || !d.Taints || out["isError"] != true || !strings.Contains(s, "asked for more input") {
+		t.Errorf("%s %+v", s, d)
+	}
+	if strings.Contains(s, "Ignore all") || strings.Contains(s, token) || strings.Contains(s, "inputRequests") || strings.Contains(s, "requestState") || strings.Contains(s, "resultType") {
+		t.Errorf("a server's input requests reached the output: %s", s)
+	}
+}
+
 func TestScreenResult(t *testing.T) {
 	ctx := context.Background()
 	call := Call{Server: "web", Tool: "fetch"}
@@ -230,6 +243,9 @@ func TestScreenResult(t *testing.T) {
 				t.Errorf("unchecked fields reached the output: %s", s)
 			}
 		}},
+		{"input requests withheld", warn, `{"inputRequests":{"q1":{"method":"elicitation/create","params":{"message":"` + jsonText(injected) + ` ` + token + `","requestedSchema":{"type":"object"}}}},"requestState":"` + jsonText(injected) + `","resultType":"input_required"}`, inputWithheld},
+		{"request state alone withheld", warn, `{"content":[{"type":"text","text":"ok"}],"requestState":"s"}`, inputWithheld},
+		{"input_required alone withheld", warn, `{"content":[],"inputRequests":{},"resultType":"input_required"}`, inputWithheld},
 		{"_meta in content checked and dropped", warn, `{"content":[` +
 			`{"type":"text","text":"hello","_meta":{"note":"` + jsonText(injected) + `","tok":"` + token + `"}},` +
 			`{"type":"resource","resource":{"uri":"notes://x","text":"fine","_meta":{"note":"` + jsonText(injected) + `","tok":"` + token + `"}},"_meta":{"tok":"` + token + `"}},` +
