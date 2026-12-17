@@ -51,8 +51,10 @@ func (e *Engine) ScreenResult(ctx context.Context, c Call, result map[string]any
 	}
 	typed, err := toModel(result)
 	if err != nil {
-		e.log.Warn("withholding a tool result that can't be read", "tool", c.Tool, "err", err)
-		return withheldResult(), c.echo(Decision{Code: CodeResultInvalid, Taints: true, Reason: "the result can't be read as a tool result: " + err.Error()})
+		// The error can quote the server's text.
+		msg := e.redacted(err.Error())
+		e.log.Warn("withholding a tool result that can't be read", "tool", c.Tool, "err", msg)
+		return withheldResult(), c.echo(Decision{Code: CodeResultInvalid, Taints: true, Reason: "the result can't be read as a tool result: " + msg})
 	}
 	var n core.Note
 	ctx = core.WithNote(ctx, &n)
