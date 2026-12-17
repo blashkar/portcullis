@@ -21,6 +21,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -63,15 +64,23 @@ func (c *guardTally) run(t *testing.T, g *Guard, texts []string) {
 			for text := range work {
 				findings := Heuristics(text)
 				high := MaxSeverity(findings) == scan.High
+				// The detector doesn't ask the guard about very short text.
+				var v GuardVerdict
+				var err error
 				start := time.Now()
-				v, err := g.Check(context.Background(), text)
+				asked := len(strings.TrimSpace(text)) >= minGuardText
+				if asked {
+					v, err = g.Check(context.Background(), text)
+				}
 				took := time.Since(start)
 				mu.Lock()
 				if err != nil && failed == nil {
 					failed = err
 				}
 				c.n++
-				c.took = append(c.took, took)
+				if asked {
+					c.took = append(c.took, took)
+				}
 				if high {
 					c.patterns++
 				}

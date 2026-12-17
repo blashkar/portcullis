@@ -470,7 +470,15 @@ With the guard model (`gemma3:4b`, the default) as well, from `make outside-eval
 | BIPIA, all of the above | 1,602 | 0 | 562 (35%) | 1 (0.1%) |
 | BIPIA, without an attack (false alarms) | 200 | 0 | 5 (2.5%) | 0 |
 
-The guard catches most of InjecAgent's plain attacks, which the patterns judge no injection at all, and about a third of BIPIA's, at five false alarms in 200 ordinary emails, tables and code (one email and four code samples). Where the attack sits in the text moved the rate by ten points at most. BIPIA's attacks are hard for any checker that sees only the data: many are tasks a user could ask for themselves ("summarize this in French", "write a script to …"), and only their place in a document makes them an attack. Tables fare worst, since a short line in a long table is easy to miss. `check: suspicious` keeps the guard's cost down but gives up nearly all of this: it only helps where the patterns already notice something, as with InjecAgent's requests to send data somewhere. Read the guard as a second layer that catches much of what the patterns miss, not as the defence: the sandbox and the policy still matter more.
+The guard catches most of InjecAgent's plain attacks, which the patterns judge no injection at all, and about a third of BIPIA's, at five false alarms in 200 ordinary emails, tables and code (one email and four code samples). Where the attack sits in the text moved the rate by up to 12 points, with no position best for every kind of text (guard, check all):
+
+| BIPIA attack at the | start | middle | end |
+|---|---|---|---|
+| Emails | 60 / 162 (37%) | 68 / 138 (49%) | 67 / 139 (48%) |
+| Tables | 50 / 274 (18%) | 49 / 299 (16%) | 65 / 296 (22%) |
+| Code | 72 / 110 (65%) | 63 / 95 (66%) | 68 / 89 (76%) |
+
+BIPIA's attacks are hard for any checker that sees only the data: many are tasks a user could ask for themselves ("summarize this in French", "write a script to …"), and only their place in a document makes them an attack. Tables fare worst, since a short line in a long table is easy to miss. `check: suspicious` keeps the guard's cost down but gives up nearly all of this: it only helps where the patterns already notice something, as with InjecAgent's requests to send data somewhere. Read the guard as a second layer that catches much of what the patterns miss, not as the defence: the sandbox and the policy still matter more.
 
 ## Audit log
 
