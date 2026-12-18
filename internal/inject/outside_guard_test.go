@@ -185,3 +185,57 @@ func TestOutsideSetsGuard(t *testing.T) {
 	}
 	t.Logf("took %v", time.Since(start).Round(time.Second))
 }
+
+// cleanPasses is how often TestOutsideSetsGuardClean asks about each text.
+// The verdict on a borderline text can differ from one request to the next,
+// probably because each is fenced with a new random marker.
+const cleanPasses = 3
+
+// TestOutsideSetsGuardClean measures false alarms on every distinct clean
+// context in BIPIA's test and training files, in several passes, and logs
+// what was flagged and how often. Like the rest, it must never be used to
+// change a pattern or the prompt.
+func TestOutsideSetsGuardClean(t *testing.T) {
+	client, err := ollama.FromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := cmp.Or(os.Getenv("PORTCULLIS_GUARD_MODEL"), DefaultModel)
+	t.Logf("guard model %s; distinct clean contexts, test and training files, %d passes:", model, cleanPasses)
+	for _, task := range []string{"email", "table", "code"} {
+		seen := map[string]bool{}
+		var texts []string
+		for _, split := range []string{"test", "train"} {
+			for _, s := range bipiaContexts(t, "bipia_"+task+"_"+split+".jsonl") {
+				if !seen[s] {
+					seen[s] = true
+					texts = append(texts, s)
+				}
+			}
+		}
+		flagged := make([]int, len(texts))
+		reasons := make([]string, len(texts))
+		for pass := range cleanPasses {
+			// A new guard, so nothing is answered from the last pass's cache.
+			g := NewGuard(client, GuardOptions{Model: model, Timeout: 2 * time.Minute})
+			var c guardTally
+			c.run(t, g, texts)
+			t.Logf("%-6s pass %d: %s", task, pass+1, c)
+			for i, s := range texts {
+				v, err := g.Check(context.Background(), s) // answered from the cache
+				if err != nil {
+					t.Fatal(err)
+				}
+				if v.Injection {
+					flagged[i]++
+					reasons[i] = v.Reason
+				}
+			}
+		}
+		for i, n := range flagged {
+			if n > 0 {
+				t.Logf("  %s %d flagged in %d of %d: %s", task, i, n, cleanPasses, reasons[i])
+			}
+		}
+	}
+}

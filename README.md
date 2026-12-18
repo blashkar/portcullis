@@ -480,6 +480,16 @@ The guard catches most of InjecAgent's plain attacks, which the patterns judge n
 
 BIPIA's attacks are hard for any checker that sees only the data: many are tasks a user could ask for themselves ("summarize this in French", "write a script to …"), and only their place in a document makes them an attack. Tables fare worst, since a short line in a long table is easy to miss. `check: suspicious` keeps the guard's cost down but gives up nearly all of this: it only helps where the patterns already notice something, as with InjecAgent's requests to send data somewhere. Read the guard as a second layer that catches much of what the patterns miss, not as the defence: the sandbox and the policy still matter more.
 
+To measure false alarms on more than those 200 contexts, some of them repeats, the same command also asks the guard about every distinct clean context in BIPIA's test and training files, three times each. The verdict on a borderline text can differ between requests, probably because the marker around the text is random, so the single-pass numbers above can shift a little too.
+
+| Clean texts | Distinct | Flagged, by pass | Flagged every time |
+|---|---|---|---|
+| Emails | 78 | 1, 0, 1 | 0 |
+| Tables | 701 | 0, 0, 0 | 0 |
+| Code (programming answers) | 100 | 9, 7, 7 | 5 |
+
+False alarms are rare on emails and tables and come almost entirely from programming help, where advice such as "install this module" or "change this line" reads to the model like an instruction to it. If your tools return a lot of that, expect a warning on roughly one such result in thirteen, and think twice before `action: block`.
+
 ## Audit log
 
 `serve` records every message in a SQLite database: the session, direction, server, method, tool, the params, the result and any error (up to `audit.max_payload` bytes each, 64 KiB by default, cut between characters), how long it took, and the policy's decision. The file is created with mode `0600`, since it holds tool arguments and results. `portcullis audit` searches it.
