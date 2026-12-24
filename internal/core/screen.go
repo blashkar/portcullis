@@ -325,13 +325,45 @@ func resourceText(r *model.ResourceContents) string {
 	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), "\n")
 }
 
-// blobText returns a blob as a string if it is UTF-8 text. Images, audio
-// and other binary data almost never are.
+// blobText returns a blob as a string if it is text. Images, audio and
+// other binary data almost never are. Text with a few bytes that aren't
+// UTF-8 is still text, with those replaced by U+FFFD: otherwise one such
+// byte would keep a whole text from the checks.
 func blobText(b []byte) (string, bool) {
-	if len(b) == 0 || !utf8.Valid(b) {
+	if len(b) == 0 {
 		return "", false
 	}
-	return string(b), true
+	if utf8.Valid(b) {
+		return string(b), true
+	}
+	if !mostlyText(b) {
+		return "", false
+	}
+	return strings.ToValidUTF8(string(b), "\uFFFD"), true
+}
+
+// mostlyText reports whether b, which isn't valid UTF-8, reads as text
+// all the same: no NUL bytes, and few invalid bytes and control
+// characters, at most one in a hundred (one for a short text).
+func mostlyText(b []byte) bool {
+	limit := max(1, len(b)/100)
+	invalid, controls := 0, 0
+	for i := 0; i < len(b); {
+		r, n := utf8.DecodeRune(b[i:])
+		switch {
+		case r == 0:
+			return false
+		case r == utf8.RuneError && n == 1:
+			invalid++
+		case r < 0x20 && r != '\t' && r != '\n' && r != '\r', r == 0x7f:
+			controls++
+		}
+		if invalid > limit || controls > limit {
+			return false
+		}
+		i += n
+	}
+	return true
 }
 
 // ResultText is the text of a tool result the model will read.
