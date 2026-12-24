@@ -14,7 +14,6 @@ import (
 	"maps"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -170,10 +169,14 @@ func (r *Redactor) underKey(k, s string, counts Counts) string {
 }
 
 // underKeyJSON redacts s as the value of key k the way the pair reads in
-// JSON text, "k":"s", for rules written against that, such as ones that
-// need the quotes; quoted is false for a number, which JSON doesn't
-// quote. Only rules added to the defaults run here: the defaults take
-// their quotes as optional, so the "k: s" form covers them. A match is
+// JSON text, "k":"s" or "k": "s", for rules written against that, such as
+// ones that need the quotes; quoted is false for a number, which JSON
+// doesn't quote. Only rules added to the defaults run here: the defaults
+// take their quotes as optional, so the "k: s" form covers them, with one
+// exception, accepted to keep ordinary multi-line text cheap: a value
+// with a tab or line break in it, which JSON writes as \t or \n, can be
+// redacted in the JSON text where the real character ends the match in
+// the value. A match is
 // mapped back from the JSON-encoded value to s; one that ends inside an
 // escape covers the whole character.
 func (r *Redactor) underKeyJSON(k, s string, quoted bool, counts Counts) string {
@@ -181,9 +184,12 @@ func (r *Redactor) underKeyJSON(k, s string, quoted bool, counts Counts) string 
 	if len(extra) == 0 {
 		return s
 	}
-	prefix := `"` + escapeJSON(k) + `":`
+	// The pair as compact JSON writes it, "k":"v", and as pretty-printed
+	// JSON does, "k": "v"; the second only if the first didn't match.
+	compact := `"` + escapeJSON(k) + `":`
+	quote := ""
 	if quoted {
-		prefix += `"`
+		quote = `"`
 	}
 	var found Counts
 	enc := escapeJSON(s)
@@ -191,15 +197,18 @@ func (r *Redactor) underKeyJSON(k, s string, quoted bool, counts Counts) string 
 		if !quoted {
 			enc = s
 		}
-		pair := prefix + enc
-		if quoted {
-			pair += `"`
+		var prefix string
+		var ms [][]int
+		for _, sep := range []string{"", " "} {
+			prefix = compact + sep + quote
+			if ms = rule.Pattern.FindAllStringSubmatchIndex(prefix+enc+quote, -1); ms != nil {
+				break
+			}
 		}
-		ms := rule.Pattern.FindAllStringSubmatchIndex(pair, -1)
 		if ms == nil {
 			continue
 		}
-		at := encodedAt(s, enc) // at[i]: where s's byte i starts in enc
+		walk := newWalker(s, enc)
 		secret := rule.Pattern.SubexpIndex("secret")
 		marker := "[REDACTED:" + rule.Name + "]"
 		var b strings.Builder
@@ -215,12 +224,8 @@ func (r *Redactor) underKeyJSON(k, s string, quoted bool, counts Counts) string 
 				continue
 			}
 			// The bytes of s whose encoding the match touches.
-			from := sort.Search(len(s)+1, func(i int) bool { return at[i] > start }) - 1
-			for from > 0 && at[from-1] == at[from] {
-				from-- // to the start of its character
-			}
+			from, to := walk.span(start, end)
 			from = max(from, last)
-			to := sort.Search(len(s)+1, func(i int) bool { return at[i] >= end })
 			if to <= from || strings.HasPrefix(s[from:], "[REDACTED:") {
 				continue
 			}
@@ -244,7 +249,9 @@ func (r *Redactor) underKeyJSON(k, s string, quoted bool, counts Counts) string 
 
 // escapeJSON returns s as the inside of a JSON string, as encoders commonly
 // write it: quotes, backslashes and control characters escaped, bytes that
-// aren't UTF-8 as U+FFFD, and nothing else, HTML characters included. Most
+// aren't UTF-8 as U+FFFD, and nothing else, HTML characters included.
+// Go's encoder also escapes <, > and & by default (as \u003c and so on);
+// that isn't mirrored. Most
 // strings need no escaping and are returned as they are.
 func escapeJSON(s string) string {
 	plain := true
@@ -286,28 +293,43 @@ func escapeRune(r rune, n int) string {
 	return string(r)
 }
 
-// encodedAt returns, for each byte of s and one past its end, where it
-// starts in enc, s encoded by escapeJSON; the bytes of a character share
-// the start of its encoding.
-func encodedAt(s, enc string) []int {
-	at := make([]int, len(s)+1)
-	if len(s) == len(enc) && s == enc {
-		for i := range at {
-			at[i] = i
-		}
-		return at
+// walker maps spans of enc, s encoded by escapeJSON, back to s. Matches
+// come in order and don't overlap, so it walks s once alongside them,
+// adding up encoded lengths, rather than keeping a table.
+type walker struct {
+	s     string
+	plain bool // enc is s: positions are the same
+	i     int  // a byte of s, at the start of a character
+	pos   int  // where it starts in enc
+}
+
+func newWalker(s, enc string) *walker {
+	return &walker{s: s, plain: s == enc}
+}
+
+// span returns the bytes of s, [from, to), whose encodings the span
+// [start, end) of enc touches, whole characters. Spans must come in
+// order.
+func (w *walker) span(start, end int) (from, to int) {
+	if w.plain {
+		return start, end
 	}
-	pos := 0
-	for i := 0; i < len(s); {
-		r, n := utf8.DecodeRuneInString(s[i:])
-		for j := i; j < i+n; j++ {
-			at[j] = pos
+	for w.i < len(w.s) {
+		r, n := utf8.DecodeRuneInString(w.s[w.i:])
+		size := len(escapeRune(r, n))
+		if w.pos+size > start {
+			break
 		}
-		pos += len(escapeRune(r, n))
-		i += n
+		w.pos += size
+		w.i += n
 	}
-	at[len(s)] = pos
-	return at
+	from = w.i
+	for w.i < len(w.s) && w.pos < end {
+		r, n := utf8.DecodeRuneInString(w.s[w.i:])
+		w.pos += len(escapeRune(r, n))
+		w.i += n
+	}
+	return from, w.i
 }
 
 // number returns the JSON text of a number, or "" if x isn't one.
