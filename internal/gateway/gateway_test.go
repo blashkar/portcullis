@@ -536,3 +536,26 @@ func TestListChangedDuringConnect(t *testing.T) {
 		t.Errorf("held: %v", held)
 	}
 }
+
+// A list-changed notice after the upstream is registered but before its
+// first listing waits for that listing: run first, it would count as a
+// later listing and hold what the first run pins.
+func TestListChangedBeforeFirstListing(t *testing.T) {
+	up := newUpstream("fs")
+	noop := func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{}, nil
+	}
+	up.AddTool(&mcp.Tool{Name: "early", InputSchema: map[string]any{"type": "object"}}, noop)
+	pins := filepath.Join(t.TempDir(), "pins.json")
+	h := startWith(t, map[string]*mcp.Server{"fs": up}, func(o *Options) {
+		o.Pins = pin.Open(pins, pin.HoldAfterFirst)
+		o.registered = func() {
+			up.AddTool(&mcp.Tool{Name: "late", InputSchema: map[string]any{"type": "object"}}, noop)
+			time.Sleep(200 * time.Millisecond) // time for a refresh to run, were it allowed
+		}
+	})
+	eventually(t, "the late tool to be offered", func() bool { return slices.Contains(h.toolNames(), "fs__late") })
+	if held := h.gw.Held(); len(held) != 0 {
+		t.Errorf("held: %v", held)
+	}
+}

@@ -107,9 +107,9 @@ func (k *Core) CheckResource(ctx context.Context, uri string, res *model.ReadRes
 // prompt or resource, for the log.
 func (k *Core) CheckErrorText(ctx context.Context, what, msg string) string {
 	if k.opts.Redactor != nil {
-		counts := redact.Counts{}
-		msg = k.redactString(msg, counts)
-		k.noteRedactions(ctx, counts)
+		rd := newRedactions()
+		msg = k.redactString(msg, rd)
+		k.noteRedactions(ctx, rd)
 	}
 	d := k.opts.Inject.Detector
 	if d == nil {
@@ -227,17 +227,17 @@ func (k *Core) NoteInputRequests(ctx context.Context, raw []byte) {
 		// Keep a trace anyway: the raw text, redacted as text, then cut.
 		s := string(raw)
 		if k.opts.Redactor != nil {
-			counts := redact.Counts{}
-			s = k.redactString(s, counts)
-			k.noteRedactions(ctx, counts)
+			rd := newRedactions()
+			s = k.redactString(s, rd)
+			k.noteRedactions(ctx, rd)
 		}
 		n.WithheldText = InputUndecodable + cut(s, maxUndecodable)
 		return
 	}
 	if k.opts.Redactor != nil {
-		counts := redact.Counts{}
-		v = k.opts.Redactor.Value(v, counts)
-		k.noteRedactions(ctx, counts)
+		rd := newRedactions()
+		v = k.opts.Redactor.Value(v, rd.redacted)
+		k.noteRedactions(ctx, rd)
 	}
 	n.WithheldText = marshal(v)
 }
@@ -426,111 +426,117 @@ func (k *Core) noteInjection(ctx context.Context, what string, v inject.Verdict)
 
 // redactContent redacts secrets in content the model will read: every
 // string it carries, so nothing depends on which fields a client shows.
-func (k *Core) redactContent(content []model.Content, counts redact.Counts) {
+func (k *Core) redactContent(content []model.Content, rd *redactions) {
 	for _, c := range content {
 		switch c := c.(type) {
 		case *model.TextContent:
-			c.Text = k.redactString(c.Text, counts)
-			c.Meta = k.redactMeta(c.Meta, counts)
-			k.redactAnnotations(c.Annotations, counts)
+			c.Text = k.redactString(c.Text, rd)
+			c.Meta = k.redactMeta(c.Meta, rd)
+			k.redactAnnotations(c.Annotations, rd)
 		case *model.ImageContent:
-			c.MIMEType = k.redactString(c.MIMEType, counts)
-			c.Meta = k.redactMeta(c.Meta, counts)
-			k.redactAnnotations(c.Annotations, counts)
+			c.MIMEType = k.redactString(c.MIMEType, rd)
+			c.Meta = k.redactMeta(c.Meta, rd)
+			k.redactAnnotations(c.Annotations, rd)
 		case *model.AudioContent:
-			c.MIMEType = k.redactString(c.MIMEType, counts)
-			c.Meta = k.redactMeta(c.Meta, counts)
-			k.redactAnnotations(c.Annotations, counts)
+			c.MIMEType = k.redactString(c.MIMEType, rd)
+			c.Meta = k.redactMeta(c.Meta, rd)
+			k.redactAnnotations(c.Annotations, rd)
 		case *model.EmbeddedResource:
-			k.redactResourceContents(c.Resource, counts)
-			c.Meta = k.redactMeta(c.Meta, counts)
-			k.redactAnnotations(c.Annotations, counts)
+			k.redactResourceContents(c.Resource, rd)
+			c.Meta = k.redactMeta(c.Meta, rd)
+			k.redactAnnotations(c.Annotations, rd)
 		case *model.ResourceLink:
-			c.URI = k.redactString(c.URI, counts)
-			c.Name = k.redactString(c.Name, counts)
-			c.Title = k.redactString(c.Title, counts)
-			c.Description = k.redactString(c.Description, counts)
-			c.MIMEType = k.redactString(c.MIMEType, counts)
-			c.Meta = k.redactMeta(c.Meta, counts)
-			k.redactAnnotations(c.Annotations, counts)
+			c.URI = k.redactString(c.URI, rd)
+			c.Name = k.redactString(c.Name, rd)
+			c.Title = k.redactString(c.Title, rd)
+			c.Description = k.redactString(c.Description, rd)
+			c.MIMEType = k.redactString(c.MIMEType, rd)
+			c.Meta = k.redactMeta(c.Meta, rd)
+			k.redactAnnotations(c.Annotations, rd)
 			for i := range c.Icons {
 				ic := &c.Icons[i]
-				ic.Source = k.redactString(ic.Source, counts)
-				ic.MIMEType = k.redactString(ic.MIMEType, counts)
-				ic.Theme = k.redactString(ic.Theme, counts)
-				ic.Sizes = k.redactStrings(ic.Sizes, counts)
+				ic.Source = k.redactString(ic.Source, rd)
+				ic.MIMEType = k.redactString(ic.MIMEType, rd)
+				ic.Theme = k.redactString(ic.Theme, rd)
+				ic.Sizes = k.redactStrings(ic.Sizes, rd)
 			}
 		case *model.ToolUseContent:
-			c.ID = k.redactString(c.ID, counts)
-			c.Name = k.redactString(c.Name, counts)
+			c.ID = k.redactString(c.ID, rd)
+			c.Name = k.redactString(c.Name, rd)
 			if c.Input != nil {
-				c.Input = k.opts.Redactor.Value(c.Input, counts).(map[string]any)
+				c.Input = k.opts.Redactor.Value(c.Input, rd.redacted).(map[string]any)
 			}
-			c.Meta = k.redactMeta(c.Meta, counts)
+			c.Meta = k.redactMeta(c.Meta, rd)
 		case *model.ToolResultContent:
-			c.ToolUseID = k.redactString(c.ToolUseID, counts)
-			k.redactContent(c.Content, counts)
+			c.ToolUseID = k.redactString(c.ToolUseID, rd)
+			k.redactContent(c.Content, rd)
 			if c.StructuredContent != nil {
-				c.StructuredContent = k.opts.Redactor.Value(c.StructuredContent, counts)
+				c.StructuredContent = k.opts.Redactor.Value(c.StructuredContent, rd.redacted)
 			}
-			c.Meta = k.redactMeta(c.Meta, counts)
+			c.Meta = k.redactMeta(c.Meta, rd)
 		}
 	}
 }
 
-func (k *Core) redactAnnotations(a *model.Annotations, counts redact.Counts) {
+func (k *Core) redactAnnotations(a *model.Annotations, rd *redactions) {
 	if a == nil {
 		return
 	}
-	a.Audience = k.redactStrings(a.Audience, counts)
-	a.LastModified = k.redactString(a.LastModified, counts)
+	a.Audience = k.redactStrings(a.Audience, rd)
+	a.LastModified = k.redactString(a.LastModified, rd)
 }
 
 // redactStrings returns a redacted copy of ss, which may be shared with
 // the value it came from.
-func (k *Core) redactStrings(ss []string, counts redact.Counts) []string {
+func (k *Core) redactStrings(ss []string, rd *redactions) []string {
 	if ss == nil {
 		return nil
 	}
 	out := make([]string, len(ss))
 	for i, s := range ss {
-		out[i] = k.redactString(s, counts)
+		out[i] = k.redactString(s, rd)
 	}
 	return out
 }
 
 // redactMeta redacts secrets in a _meta, which a client may show.
-func (k *Core) redactMeta(m model.Meta, counts redact.Counts) model.Meta {
+func (k *Core) redactMeta(m model.Meta, rd *redactions) model.Meta {
 	if len(m) == 0 {
 		return m
 	}
-	return model.Meta(k.opts.Redactor.Value(map[string]any(m), counts).(map[string]any))
+	return model.Meta(k.opts.Redactor.Value(map[string]any(m), rd.redacted).(map[string]any))
 }
 
 // redactResourceContents redacts a resource's URI and text, and its blob
 // if that is text too.
-func (k *Core) redactResourceContents(r *model.ResourceContents, counts redact.Counts) {
+func (k *Core) redactResourceContents(r *model.ResourceContents, rd *redactions) {
 	if r == nil {
 		return
 	}
-	r.URI = k.redactString(r.URI, counts)
-	r.MIMEType = k.redactString(r.MIMEType, counts)
-	r.Text = k.redactString(r.Text, counts)
-	r.Meta = k.redactMeta(r.Meta, counts)
-	left := redact.Counts{}
-	if out := redactBlob(k.opts.Redactor, r.Blob, counts, left); out != nil {
+	r.URI = k.redactString(r.URI, rd)
+	r.MIMEType = k.redactString(r.MIMEType, rd)
+	r.Text = k.redactString(r.Text, rd)
+	r.Meta = k.redactMeta(r.Meta, rd)
+	if out := redactBlob(k.opts.Redactor, r.Blob, rd.redacted, rd.unredacted); out != nil {
 		r.Blob = out
-	}
-	// Secrets left in binary data travel with the counts, apart from the
-	// redacted ones, until noteRedactions records them.
-	for kind, set := range left {
-		counts.Add(redact.Counts{unredactedKind + kind: set})
 	}
 }
 
-func (k *Core) redactString(s string, counts redact.Counts) string {
+// redactions is what redacting one message found.
+type redactions struct {
+	redacted redact.Counts // secrets replaced, by kind
+	// unredacted are secrets found in binary data too unreadable to
+	// rewrite, and left there.
+	unredacted redact.Counts
+}
+
+func newRedactions() *redactions {
+	return &redactions{redacted: redact.Counts{}, unredacted: redact.Counts{}}
+}
+
+func (k *Core) redactString(s string, rd *redactions) string {
 	out, c := k.opts.Redactor.String(s)
-	counts.Add(c)
+	rd.redacted.Add(c)
 	return out
 }
 
@@ -539,13 +545,13 @@ func (k *Core) RedactToolResult(ctx context.Context, res *model.CallToolResult) 
 	if k.opts.Redactor == nil || res == nil {
 		return
 	}
-	counts := redact.Counts{}
-	k.redactContent(res.Content, counts)
+	rd := newRedactions()
+	k.redactContent(res.Content, rd)
 	if res.StructuredContent != nil {
-		res.StructuredContent = k.opts.Redactor.Value(res.StructuredContent, counts)
+		res.StructuredContent = k.opts.Redactor.Value(res.StructuredContent, rd.redacted)
 	}
-	res.Meta = k.redactMeta(res.Meta, counts)
-	k.noteRedactions(ctx, counts)
+	res.Meta = k.redactMeta(res.Meta, rd)
+	k.noteRedactions(ctx, rd)
 }
 
 // RedactResource redacts secrets in a resource read, in place.
@@ -553,12 +559,12 @@ func (k *Core) RedactResource(ctx context.Context, res *model.ReadResourceResult
 	if k.opts.Redactor == nil || res == nil {
 		return
 	}
-	counts := redact.Counts{}
+	rd := newRedactions()
 	for _, c := range res.Contents {
-		k.redactResourceContents(c, counts)
+		k.redactResourceContents(c, rd)
 	}
-	res.Meta = k.redactMeta(res.Meta, counts)
-	k.noteRedactions(ctx, counts)
+	res.Meta = k.redactMeta(res.Meta, rd)
+	k.noteRedactions(ctx, rd)
 }
 
 // RedactPrompt redacts secrets in a prompt, in place.
@@ -566,43 +572,31 @@ func (k *Core) RedactPrompt(ctx context.Context, res *model.GetPromptResult) {
 	if k.opts.Redactor == nil || res == nil {
 		return
 	}
-	counts := redact.Counts{}
-	res.Description = k.redactString(res.Description, counts)
+	rd := newRedactions()
+	res.Description = k.redactString(res.Description, rd)
 	for _, m := range res.Messages {
 		if m != nil {
-			m.Role = k.redactString(m.Role, counts)
-			k.redactContent([]model.Content{m.Content}, counts)
+			m.Role = k.redactString(m.Role, rd)
+			k.redactContent([]model.Content{m.Content}, rd)
 		}
 	}
-	res.Meta = k.redactMeta(res.Meta, counts)
-	k.noteRedactions(ctx, counts)
+	res.Meta = k.redactMeta(res.Meta, rd)
+	k.noteRedactions(ctx, rd)
 }
 
-// unredactedKind marks, in redaction counts, a secret found in binary data
-// and left there.
-const unredactedKind = "\x00unredacted:"
-
-func (k *Core) noteRedactions(ctx context.Context, counts redact.Counts) {
-	redacted, left := redact.Counts{}, redact.Counts{}
-	for kind, set := range counts {
-		if name, ok := strings.CutPrefix(kind, unredactedKind); ok {
-			left[name] = set
-		} else {
-			redacted[kind] = set
-		}
-	}
+func (k *Core) noteRedactions(ctx context.Context, rd *redactions) {
 	n := NoteFrom(ctx)
-	if len(redacted) > 0 {
+	if len(rd.redacted) > 0 {
 		if n != nil {
-			n.Redacted = redacted
+			n.Redacted = rd.redacted
 		}
-		k.log.Warn("redacted secrets", "redacted", redacted.String())
+		k.log.Warn("redacted secrets", "redacted", rd.redacted.String())
 	}
-	if len(left) > 0 {
+	if len(rd.unredacted) > 0 {
 		if n != nil {
-			n.Unredacted = left
+			n.Unredacted = rd.unredacted
 		}
-		k.log.Warn("secrets in binary data, not redacted", "kinds", left.String())
+		k.log.Warn("secrets in binary data, not redacted", "kinds", rd.unredacted.String())
 	}
 }
 
