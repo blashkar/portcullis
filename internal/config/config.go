@@ -159,7 +159,8 @@ type Scan struct {
 	// skip scanning.
 	Tools string `yaml:"tools"`
 	// Ignore lists patterns not to scan, for ones you have reviewed: tool
-	// names, prompt:<name> or resource:<uri>.
+	// names, prompt:<name>, resource@<server>:<uri>, or resource:<uri>
+	// for a URI from any server.
 	Ignore []string `yaml:"ignore"`
 }
 

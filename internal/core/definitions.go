@@ -55,7 +55,10 @@ func (c *Core) Check(server string, firstRun bool, offered map[string]Offering, 
 	sc := c.opts.Scan
 	for key, o := range offered {
 		tc := DefinitionCheck{Status: statuses[key]}
-		if sc.Enabled && !sc.Ignore.Match(key) {
+		// A resource's key names its server; patterns written for the
+		// key it had before, resource:<uri>, still apply to it.
+		ignored := sc.Ignore.Match(key) || pin.LegacyKey(key) != "" && sc.Ignore.Match(pin.LegacyKey(key))
+		if sc.Enabled && !ignored {
 			tc.Findings = o.Scan()
 		}
 		review := "review it with `portcullis pin diff " + key + "` and approve it with `portcullis pin approve " + key + "`"

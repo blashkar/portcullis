@@ -226,7 +226,7 @@
       "Direction": "portcullis",
       "Upstream": "bad",
       "Method": "definition/pinned",
-      "Tool": "resource:bad://fail"
+      "Tool": "resource@bad:bad://fail"
     },
     {
       "Direction": "portcullis",
@@ -274,7 +274,7 @@
       "Direction": "portcullis",
       "Upstream": "fs",
       "Method": "definition/pinned",
-      "Tool": "resource:notes://todo"
+      "Tool": "resource@fs:notes://todo"
     },
     {
       "Direction": "portcullis",

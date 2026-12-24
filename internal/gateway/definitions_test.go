@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/blashkar/portcullis/internal/audit"
 	"github.com/blashkar/portcullis/internal/glob"
+	"github.com/blashkar/portcullis/internal/mcpadapt"
 	"github.com/blashkar/portcullis/internal/pin"
 )
 
@@ -136,7 +139,7 @@ func TestResourceRugPullIsHeldUntilApproved(t *testing.T) {
 		return slices.Equal(h.resourceURIs(), []string{"notes://todo|"})
 	})
 	msg := heldError(t, h.readResource("notes://meeting"))
-	if !strings.Contains(msg, "resource:notes://meeting is held back") || !strings.Contains(msg, "portcullis pin approve resource:notes://meeting") {
+	if !strings.Contains(msg, "resource@n:notes://meeting is held back") || !strings.Contains(msg, "portcullis pin approve resource@n:notes://meeting") {
 		t.Errorf("message = %s", msg)
 	}
 	if err := h.readResource("notes://todo"); err != nil {
@@ -203,7 +206,9 @@ func TestPoisonedPromptsAndResourcesAreHidden(t *testing.T) {
 	if msg := heldError(t, h.readResource("notes://meeting")); !strings.Contains(msg, "invisible-text") {
 		t.Errorf("message = %s", msg)
 	}
-	if e, ok := h.rec.find(func(e audit.Event) bool { return e.Method == "definition/held" && e.Tool == "resource:notes://meeting" }); !ok || !strings.Contains(e.Params, `"kind":"resource"`) {
+	if e, ok := h.rec.find(func(e audit.Event) bool {
+		return e.Method == "definition/held" && e.Tool == "resource@d:notes://meeting"
+	}); !ok || !strings.Contains(e.Params, `"kind":"resource"`) {
 		t.Errorf("held event = %+v", e)
 	}
 }
@@ -285,5 +290,61 @@ func TestDefinitionsOfferOnlyCheckedFields(t *testing.T) {
 	}
 	if n != 3 {
 		t.Errorf("%d resources", n)
+	}
+}
+
+// One server's held copy of a URI doesn't block reading another's that
+// is offered; with none offered, the held copy says why.
+func TestHeldResourceWithTwoServers(t *testing.T) {
+	g := &Gateway{
+		resources: map[string]string{"notes://a": "good"},
+		upstreams: map[string]*upstream{
+			"good": {name: "good"},
+			"bad":  {name: "bad", held: map[string]string{pin.ResourceKey("bad", "notes://a"): "changed", pin.ResourceKey("bad", "notes://b"): "new"}},
+		},
+	}
+	if key, reason := g.heldResource("notes://a"); key != pin.ResourceKey("good", "notes://a") || reason != "" {
+		t.Errorf("offered: %q, %q", key, reason)
+	}
+	if key, reason := g.heldResource("notes://b"); key != pin.ResourceKey("bad", "notes://b") || reason != "new" {
+		t.Errorf("held: %q, %q", key, reason)
+	}
+	if key, reason := g.heldResource("notes://c"); key != "resource:notes://c" || reason != "" {
+		t.Errorf("unknown: %q, %q", key, reason)
+	}
+}
+
+// Upgrading from a pin file that approved a resource for no server in
+// particular: a server offering only resources has its first run, so in
+// hold-after-first the approved definition is pinned and a changed one
+// held; hold holds both.
+func TestUpgradeResourceOnlyServer(t *testing.T) {
+	r := &mcp.Resource{URI: "notes://meeting", Name: "meeting", Description: "Today's meeting notes."}
+	d := pin.FromResource(mcpadapt.Resource(r))
+	for _, c := range []struct {
+		name    string
+		mode    pin.NewMode
+		desc    string
+		offered bool
+	}{
+		{"hold-after-first, same", pin.HoldAfterFirst, r.Description, true},
+		{"hold-after-first, changed", pin.HoldAfterFirst, "Yesterday's meeting notes.", false},
+		{"hold, same", pin.HoldNew, r.Description, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "pins.json")
+			v1 := map[string]any{"version": 1, "tools": map[string]any{"resource:notes://meeting": map[string]any{"hash": d.Hash(), "definition": d}}}
+			b, _ := json.Marshal(v1)
+			if err := os.WriteFile(path, b, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			m := newUpstream("n")
+			addTextResource(m, &mcp.Resource{URI: r.URI, Name: r.Name, Description: c.desc}, "10am")
+			h := startWith(t, map[string]*mcp.Server{"n": m}, func(o *Options) { o.Pins = pin.Open(path, c.mode) })
+			err := h.readResource("notes://meeting")
+			if (err == nil) != c.offered {
+				t.Errorf("read: %v, want offered %v", err, c.offered)
+			}
+		})
 	}
 }
