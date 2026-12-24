@@ -187,7 +187,8 @@ func TestGuardSkippedIsVisible(t *testing.T) {
 			t.Errorf("result %d: %+v", i, d)
 		}
 	}
-	if n := f.requests.Load(); n != 1 {
+	// The failed request and one probe, which fails too.
+	if n := f.requests.Load(); n != 2 {
 		t.Errorf("%d requests; after a failure the guard should pause", n)
 	}
 	// A pattern's finding still decides, with the skip noted.
