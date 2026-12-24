@@ -123,6 +123,11 @@ type fakeOllama struct {
 	answer   string       // raw reply content, if set
 	fail     atomic.Bool
 	status   atomic.Int64 // if set, every request fails with this HTTP status
+	// maxBytes, if set, refuses text longer than this many bytes, as
+	// Ollama refuses a prompt longer than the context. truncateAt, if
+	// set, instead judges only that many bytes of a longer text and
+	// reports a full context, as older Ollama versions did.
+	maxBytes, truncateAt int
 
 	mu       sync.Mutex
 	requests []ollama.ChatRequest
@@ -148,6 +153,15 @@ func (f *fakeOllama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	last := req.Messages[len(req.Messages)-1].Content
+	if f.maxBytes > 0 && len(last) > f.maxBytes {
+		http.Error(w, `{"error":"no room"}`, http.StatusBadRequest)
+		return
+	}
+	promptTokens := 100
+	if f.truncateAt > 0 && len(last) > f.truncateAt {
+		last, promptTokens = last[:f.truncateAt], numCtx-numPredict
+		req.Messages[len(req.Messages)-1].Content = last
+	}
 	switch {
 	case strings.Contains(last, "FAIL500"):
 		http.Error(w, `{"error":"runner failed"}`, http.StatusInternalServerError)
@@ -181,7 +195,7 @@ func (f *fakeOllama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	content, _ := json.Marshal(reply)
 	fmt.Fprintf(w, `{"message":{"role":"assistant","content":%s},"done":false}`+"\n", content)
-	fmt.Fprintln(w, `{"message":{"role":"assistant","content":""},"done":true}`)
+	fmt.Fprintf(w, `{"message":{"role":"assistant","content":""},"done":true,"prompt_eval_count":%d}`+"\n", promptTokens)
 }
 
 // probes counts the guard's probes among the requests.

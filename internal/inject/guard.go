@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/blashkar/portcullis/internal/ollama"
 )
@@ -37,7 +39,8 @@ type Guard struct {
 	probing   bool       // a probe is running
 	now       func() time.Time
 
-	beforeProbe func() // for tests
+	beforeProbe func()          // for tests
+	randN       func(n int) int // a random number in [0, n), for pick
 }
 
 // GuardOptions configure a Guard. Zero values get defaults.
@@ -45,8 +48,11 @@ type GuardOptions struct {
 	Model   string        // default DefaultModel
 	Timeout time.Duration // per text, across its chunks; default 15s
 	// MaxChunk is the characters sent per request (default 6000), and
-	// MaxCalls the requests per text (default 4). Longer texts are checked
-	// at the start and the end, and the verdict says it was partial.
+	// MaxCalls the chunks checked per text (default 4). Of a longer text,
+	// the first and last chunks are checked and others chosen at random,
+	// and the verdict says it was partial. A chunk the model can't take
+	// whole, such as dense CJK or emoji, is split into smaller pieces, up
+	// to twice MaxCalls requests for the text in all.
 	MaxChunk int
 	MaxCalls int
 	// Concurrency caps requests in flight at once (default 2), so a burst
@@ -88,6 +94,7 @@ func NewGuard(client *ollama.Client, o GuardOptions) *Guard {
 		client: client, model: o.Model, timeout: o.Timeout, maxChunk: o.MaxChunk, maxCalls: o.MaxCalls,
 		sem:   make(chan struct{}, o.Concurrency),
 		cache: map[[32]byte]*list.Element{}, order: list.New(), now: time.Now,
+		randN: func(n int) int { return int(randUint64() % uint64(n)) },
 	}
 }
 
@@ -120,10 +127,27 @@ func (g *Guard) Check(ctx context.Context, text string) (GuardVerdict, error) {
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
 
-	chunks, partial := g.chunks(text)
-	v := GuardVerdict{Cached: true, Partial: partial}
-	for _, c := range chunks {
+	chunks, partial := g.pick(g.chunks(text), g.maxCalls)
+	v := GuardVerdict{Cached: true}
+	// A chunk the model can't take whole, as dense text such as CJK or
+	// emoji can be, is split into pieces that must fit, within a cap on
+	// the requests for the whole text.
+	calls, limit := 0, 2*g.maxCalls
+	for queue := chunks; len(queue) > 0; {
+		c := queue[0]
+		queue = queue[1:]
 		r, cached, err := g.checkChunk(ctx, c)
+		if !cached {
+			calls++
+		}
+		if errors.Is(err, errTooLong) {
+			if pieces := splitBytes(c, pieceBytes, pieceOverlap); len(pieces) > 1 {
+				picked, cut := g.pick(pieces, limit-calls-len(queue))
+				partial = partial || cut
+				queue = append(picked, queue...)
+				continue
+			}
+		}
 		if err != nil {
 			// A caller that gave up on its call, or whose own deadline
 			// passed, says nothing about Ollama.
@@ -138,6 +162,7 @@ func (g *Guard) Check(ctx context.Context, text string) (GuardVerdict, error) {
 			break
 		}
 	}
+	v.Partial = partial
 	return v, nil
 }
 
@@ -218,8 +243,21 @@ const keepAlive = "10m"
 // loaded, such as num_ctx: a probe with another would make Ollama reload
 // the model, twice, and could time out on a healthy one.
 func requestOptions(numPredict int) map[string]any {
-	return map[string]any{"temperature": 0, "num_ctx": 8192, "num_predict": numPredict}
+	return map[string]any{"temperature": 0, "num_ctx": numCtx, "num_predict": numPredict}
 }
+
+const (
+	numCtx     = 8192 // tokens of context the guard model is loaded with
+	numPredict = 256  // tokens the guard's answer may take
+	// pieceBytes bounds a piece of text that must fit the context: a
+	// token stands for at least one byte, so a piece of this many bytes is
+	// at most this many tokens, which leaves room for the system prompt,
+	// the fence, the chat template and the answer.
+	pieceBytes = numCtx - numPredict - len(systemPrompt) - 512
+	// pieceOverlap is how many characters neighbouring pieces share, so an
+	// instruction cut by a split is still whole in one of them.
+	pieceOverlap = 64
+)
 
 // downNow reports whether err means Ollama can't be reached or lacks the
 // model, which no text can cause.
@@ -230,6 +268,10 @@ func downNow(err error) bool {
 // errNoSlot means the guard's timeout passed while waiting for one of its
 // own slots, so the request never reached Ollama.
 var errNoSlot = errors.New("guard model busy: timed out waiting for a free slot")
+
+// errTooLong marks a failure that may mean the text doesn't fit the
+// model's context, so that smaller pieces of it might.
+var errTooLong = errors.New("the text may not fit the guard model's context")
 
 // textError is a failure about one text, such as an answer the guard
 // can't use, rather than about Ollama. A text can provoke one, so it
@@ -286,6 +328,7 @@ func (g *Guard) checkChunk(ctx context.Context, text string) (answer, bool, erro
 	// block early and continue as if it were the prompt.
 	fence := strings.ToUpper(rand.Text()[:12])
 	var reply strings.Builder
+	var promptTokens int
 	err := g.client.Chat(ctx, ollama.ChatRequest{
 		Model: g.model,
 		Messages: []ollama.Message{
@@ -299,10 +342,26 @@ func (g *Guard) checkChunk(ctx context.Context, text string) (answer, bool, erro
 		KeepAlive: keepAlive,
 	}, func(r ollama.ChatResponse) error {
 		reply.WriteString(r.Message.Content)
+		if r.Done {
+			promptTokens = r.PromptEvalCount
+		}
 		return nil
 	})
 	if err != nil {
+		var api *ollama.APIError
+		if errors.As(err, &api) && api.StatusCode >= 400 && api.StatusCode < 500 && api.StatusCode != http.StatusNotFound {
+			// Ollama refuses a prompt longer than the model's context. The
+			// error's wording varies between versions, so any refusal of
+			// one request may be that: splitting will tell.
+			return answer{}, false, &textError{fmt.Errorf("guard model %s refused the text: %w (%w)", g.model, err, errTooLong)}
+		}
 		return answer{}, false, fmt.Errorf("guard model %s: %w", g.model, err)
+	}
+	if promptTokens >= numCtx-numPredict-16 {
+		// The prompt filled the context, so Ollama may have cut it: an
+		// answer about part of the text isn't one about all of it. Best
+		// effort, as versions may count differently.
+		return answer{}, false, &textError{fmt.Errorf("guard model %s may have read only part of the text (%d tokens): %w", g.model, promptTokens, errTooLong)}
 	}
 	var a answer
 	if err := json.Unmarshal([]byte(reply.String()), &a); err != nil {
@@ -333,7 +392,7 @@ var answerSchema = json.RawMessage(`{"type":"object","properties":{"injection":{
 
 // chunks splits text for the guard. If there are more chunks than it may
 // check, it keeps the first ones and the last, where injections tend to be.
-func (g *Guard) chunks(text string) ([]string, bool) {
+func (g *Guard) chunks(text string) []string {
 	r := []rune(text)
 	var out []string
 	for len(r) > 0 {
@@ -341,10 +400,66 @@ func (g *Guard) chunks(text string) ([]string, bool) {
 		out = append(out, string(r[:n]))
 		r = r[n:]
 	}
-	if len(out) <= g.maxCalls {
-		return out, false
+	return out
+}
+
+// pick chooses at most n of pieces to check, and reports whether it left
+// any out. The first and the last are always checked, so a text is never
+// covered less than at its start and end; the others are chosen at
+// random, never from the text, so a text can't tell which part goes
+// unchecked, and checking it again covers other parts.
+func (g *Guard) pick(pieces []string, n int) ([]string, bool) {
+	if len(pieces) <= n {
+		return pieces, false
 	}
-	return slices.Concat(out[:g.maxCalls-1], out[len(out)-1:]), true
+	switch {
+	case n <= 0:
+		return nil, true
+	case n == 1:
+		return pieces[:1], true
+	}
+	middle := make([]int, len(pieces)-2)
+	for i := range middle {
+		middle[i] = i + 1
+	}
+	for i := len(middle) - 1; i > 0; i-- { // shuffle, then keep n-2
+		j := g.randN(i + 1)
+		middle[i], middle[j] = middle[j], middle[i]
+	}
+	keep := slices.Concat(middle[:n-2], []int{0, len(pieces) - 1})
+	slices.Sort(keep)
+	out := make([]string, len(keep))
+	for i, k := range keep {
+		out[i] = pieces[k]
+	}
+	return out, true
+}
+
+// splitBytes cuts s into pieces of at most limit bytes, at character
+// boundaries, each starting overlap characters before the previous one
+// ended.
+func splitBytes(s string, limit, overlap int) []string {
+	if len(s) <= limit {
+		return []string{s}
+	}
+	r := []rune(s)
+	var out []string
+	for start := 0; start < len(r); {
+		end, size := start, 0
+		for end < len(r) && size+utf8.RuneLen(r[end]) <= limit {
+			size += utf8.RuneLen(r[end])
+			end++
+		}
+		if end == start {
+			end++ // a character longer than limit, which no sane limit is
+		}
+		out = append(out, string(r[start:end]))
+		if end == len(r) {
+			break
+		}
+		start = max(end-overlap, start+1)
+	}
+	return out
 }
 
 func (g *Guard) cached(key [32]byte) (answer, bool) {
@@ -374,4 +489,11 @@ func (g *Guard) store(key [32]byte, a answer) {
 		g.order.Remove(last)
 		delete(g.cache, last.Value.(cacheEntry).key)
 	}
+}
+
+// randUint64 returns a random number from crypto/rand.
+func randUint64() uint64 {
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	return binary.LittleEndian.Uint64(b[:])
 }
