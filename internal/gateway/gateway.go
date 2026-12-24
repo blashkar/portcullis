@@ -83,6 +83,9 @@ type Options struct {
 	// server's input requests on in its results, rather than the SDK
 	// fulfilling them, so the gateway's own check on them is exercised.
 	passInputRequests bool
+	// connected, for tests, is called when an upstream's session is up,
+	// before Connect sets the upstream up.
+	connected func()
 }
 
 // Gateway is the aggregating MCP server.
@@ -125,6 +128,9 @@ type upstream struct {
 	// reported holds, by pin key, the last few reports made about each
 	// definition, so they aren't repeated. g.mu guards it.
 	reported map[string][]string
+	// ready is closed when Connect is done with the upstream: set up and
+	// listed, or given up on. Refreshes wait for it.
+	ready chan struct{}
 }
 
 // New returns a Gateway with no upstreams.
@@ -164,12 +170,23 @@ func New(opts Options) *Gateway {
 // Connect connects to an upstream server over t, which for a child process
 // is an *mcp.CommandTransport, and adds its tools, prompts and resources.
 func (g *Gateway) Connect(ctx context.Context, name string, t mcp.Transport) error {
-	u := &upstream{name: name, tools: map[string]bool{}, prompts: map[string]bool{}, resources: map[string]bool{}}
+	u := &upstream{name: name, tools: map[string]bool{}, prompts: map[string]bool{}, resources: map[string]bool{}, ready: make(chan struct{})}
+	defer close(u.ready)
 	// Each list is fetched again outside the notification handler, which
 	// runs on the session's read loop. A server can send notifications
-	// without end, so refreshes are coalesced and time-limited.
+	// without end, so refreshes are coalesced and time-limited. A server
+	// can send one while Connect is still setting it up, so a refresh
+	// waits for that and for the first listing, which alone may pin what a
+	// new server offers; it is dropped if the upstream didn't make it.
 	refresher := func(sync func(context.Context, *upstream) error) func() {
 		return coalesce(func() {
+			<-u.ready
+			g.mu.Lock()
+			live := g.upstreams[name] == u
+			g.mu.Unlock()
+			if !live {
+				return
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), refreshTimeout)
 			defer cancel()
 			if err := sync(ctx, u); err != nil {
@@ -201,6 +218,9 @@ func (g *Gateway) Connect(ctx context.Context, name string, t mcp.Transport) err
 	session, err := client.Connect(ctx, t, nil)
 	if err != nil {
 		return fmt.Errorf("connecting to %s: %w", name, err)
+	}
+	if g.opts.connected != nil {
+		g.opts.connected()
 	}
 	u.session = session
 	if res := session.InitializeResult(); res != nil {
