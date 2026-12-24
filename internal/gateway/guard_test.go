@@ -81,7 +81,7 @@ func TestRugPullIsHeldUntilApproved(t *testing.T) {
 	addTextTool(m, "add", poisoned, "4")
 	eventually(t, "the changed tool to be withdrawn", func() bool { return len(h.toolNames()) == 0 })
 	_, err := h.call("m__add", nil)
-	if msg := heldError(t, err); !strings.Contains(msg, "definition changed since it was approved") || !strings.Contains(msg, "portcullis pin approve m__add") {
+	if msg := heldError(t, err); !strings.Contains(msg, "definition changed since it was approved") || !strings.Contains(msg, "portcullis pin diff m__add`") {
 		t.Errorf("message = %s", msg)
 	}
 	e, ok := h.rec.find(func(e audit.Event) bool { return e.Method == "definition/changed" })

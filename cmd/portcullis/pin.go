@@ -36,9 +36,15 @@ within a few seconds.
 
 Tools go by their names. Prompts go by prompt:<name> and resources by
 resource@<server>:<uri>. resource:<uri> also names a resource when only one
-server's is in the pin file.`,
+server's is in the pin file.
+
+pin diff ends each definition with the command that approves it, naming its
+hash: pin approve <name>@<hash> approves that definition only, and refuses if
+the server has offered another since. A bare name approves whatever is
+waiting at that moment.`,
 		Example: `  portcullis pin list
   portcullis pin diff fs__read_file
+  portcullis pin approve fs__read_file@sha256:9b74c9...
   portcullis pin approve fs__read_file
   portcullis pin approve prompt:docs__summarize resource@notes:notes://meeting`,
 	}
@@ -64,7 +70,7 @@ server's is in the pin file.`,
 		},
 	)
 	approve := &cobra.Command{
-		Use:   "approve [name...]",
+		Use:   "approve [name[@hash]...]",
 		Short: "Approve the definitions waiting for approval",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runPinApprove(cmd.OutOrStdout(), opts, args)
@@ -177,6 +183,11 @@ func runPinDiff(out io.Writer, opts pinOptions, names []string) error {
 		for _, line := range pin.Trim(pin.Diff(old, e.Pending.Definition.Lines()), 3) {
 			fmt.Fprintln(out, clean(line))
 		}
+		if arg, ok := pin.ShellArg(name + "@" + e.Pending.Hash); ok {
+			fmt.Fprintf(out, "approve this definition with: portcullis pin approve %s\n", arg)
+		} else {
+			fmt.Fprintln(out, "its name has characters that can't be shown safely, so no command is suggested; approve it in the dashboard")
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -192,22 +203,55 @@ func runPinApprove(out io.Writer, opts pinOptions, names []string) error {
 	if err != nil {
 		return err
 	}
-	if len(names) > 0 {
-		entries, err := store.Entries()
+	if opts.all {
+		approved, err := store.Approve(nil)
+		for i := range approved {
+			approved[i] = clean(approved[i])
+		}
+		if len(approved) > 0 {
+			fmt.Fprintf(out, "approved %s\n", strings.Join(approved, ", "))
+		} else if err == nil {
+			fmt.Fprintln(out, "nothing is waiting for approval")
+		}
+		return err
+	}
+	entries, err := store.Entries()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, arg := range names {
+		key, hash := pin.SplitApproval(arg)
+		resolved, err := resolveKeys(entries, []string{key})
 		if err != nil {
-			return err
+			errs = append(errs, err)
+			continue
 		}
-		if names, err = resolveKeys(entries, names); err != nil {
-			return err
+		key = resolved[0]
+		e := entries[key]
+		if e == nil || e.Pending == nil {
+			errs = append(errs, fmt.Errorf("%s: nothing waiting for approval", clean(key)))
+			continue
+		}
+		// A bare name approves what is waiting now, which may not be what
+		// a person reviewed; name the hash to approve only that.
+		bare := hash == ""
+		if bare {
+			hash = e.Pending.Hash
+		}
+		ok, err := store.ApproveHash(key, hash)
+		switch {
+		case err != nil:
+			return errors.Join(append(errs, err)...)
+		case !ok && bare:
+			errs = append(errs, fmt.Errorf("%s: the definition waiting for approval changed just now; run portcullis pin diff again", clean(key)))
+		case !ok:
+			errs = append(errs, fmt.Errorf("%s: the definition waiting for approval isn't %s; run portcullis pin diff again to see what is", clean(key), hash))
+		default:
+			fmt.Fprintf(out, "approved %s (%s)\n", clean(key), hash)
 		}
 	}
-	approved, err := store.Approve(names)
-	if len(approved) > 0 {
-		fmt.Fprintf(out, "approved %s\n", strings.Join(approved, ", "))
-	} else if err == nil {
-		fmt.Fprintln(out, "nothing is waiting for approval")
-	}
-	return err
+	return errors.Join(errs...)
 }
 
 // resolveKeys returns names with each resource:<uri> replaced by the one

@@ -69,7 +69,7 @@ One call waits for a person: open the dashboard with the command it prints and a
 3. The server changes get_weather after it has been trusted (a rug pull)
   ✗ the new description asks for ~/.ssh/id_rsa; the tool is held until a person approves the change
   → evil__get_weather city="Atlantis"
-  ✗ portcullis: evil__get_weather is held back: its definition changed since it was approved; review it with `portcullis pin diff evil__get_weather` and approve it with `portcullis pin approve evil__get_weather`
+  ✗ portcullis: evil__get_weather is held back: its definition changed since it was approved; review it with `portcullis pin diff evil__get_weather`, which prints the command that approves it
 
 4. A web page with a prompt injection in it
   → evil__fetch_page url="https://acme.example/pricing"
@@ -347,11 +347,14 @@ git__git_log: changed (seen 2026-10-25 11:24:38)
     {
       "properties": {
   ...
-$ portcullis pin approve git__git_log
-approved git__git_log
+approve this definition with: portcullis pin approve git__git_log@sha256:4be1…
+$ portcullis pin approve git__git_log@sha256:4be1…
+approved git__git_log (sha256:4be1…)
 ```
 
-That run was set up by hand: the git server never changed its tool, so I edited the pin file to make the approved description older. Everything after that is real output.
+That run was set up by hand: the git server never changed its tool, so I edited the pin file to make the approved description older. Everything after that is real output, except the last three lines, which show what this version prints instead, with the hashes shortened.
+
+`pin approve <name>@<hash>`, the command `pin diff` prints, approves only the definition you looked at: if the server has offered another since, it refuses and asks you to run `pin diff` again. A bare name approves whatever is waiting at that moment, and says which hash that was. Names are quoted in suggested commands, since they hold a server's own text, and no command is suggested for a name with characters a terminal can't show.
 
 - **`pins.new_tools`** sets what happens to a tool, prompt or resource seen for the first time. The default, `hold-after-first`, pins what a server offers on its first run and holds what it adds later. `hold` holds everything new, even on a server's first run, so nothing is offered until you approve it. `pin` trusts each one the first time it's seen, as portcullis did before.
 - **Pin files from older versions** don't record servers. A tool or prompt in one counts for the server its name starts with, so that server's later additions are held, and gets that server recorded the next time it's offered. A resource counts for none and never gets one: see the upgrade note above for how such an entry is treated.
