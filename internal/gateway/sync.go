@@ -3,7 +3,9 @@ package gateway
 import (
 	"context"
 	"iter"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -117,9 +119,9 @@ func (g *Gateway) syncTools(ctx context.Context, u *upstream) error {
 					g.log.Warn("skipping tool with an invalid input schema", "upstream", u.name, "tool", t.Name)
 					continue
 				}
-				ft := *t
+				ft := checkedTool(t)
 				ft.Name = prefixed(u.name, t.Name)
-				offered[ft.Name] = &ft
+				offered[ft.Name] = ft
 			}
 			g.mu.Lock()
 			u.names = names
@@ -148,9 +150,9 @@ func (g *Gateway) syncPrompts(ctx context.Context, u *upstream) error {
 		offer: func(u *upstream, prompts []*mcp.Prompt) map[string]*mcp.Prompt {
 			offered := map[string]*mcp.Prompt{}
 			for _, p := range prompts {
-				fp := *p
+				fp := checkedPrompt(p)
 				fp.Name = prefixed(u.name, p.Name)
-				offered[fp.Name] = &fp
+				offered[fp.Name] = fp
 			}
 			return offered
 		},
@@ -202,7 +204,7 @@ func (g *Gateway) syncResources(ctx context.Context, u *upstream) error {
 					g.log.Warn("skipping resource another server already offers", "upstream", u.name, "uri", r.URI, "owner", owner)
 					continue
 				}
-				offered[r.URI] = r
+				offered[r.URI] = checkedResource(r)
 			}
 			return offered
 		},
@@ -242,4 +244,56 @@ func (g *Gateway) syncResources(ctx context.Context, u *upstream) error {
 			}
 		},
 	})
+}
+
+// checkedTool returns the part of t that is scanned and pinned, to offer
+// in its place. Other fields, _meta and icons included, could carry text
+// past the checks, so they're left out.
+func checkedTool(t *mcp.Tool) *mcp.Tool {
+	out := &mcp.Tool{Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema, OutputSchema: t.OutputSchema}
+	if a := t.Annotations; a != nil {
+		out.Annotations = &mcp.ToolAnnotations{
+			DestructiveHint: a.DestructiveHint, IdempotentHint: a.IdempotentHint,
+			OpenWorldHint: a.OpenWorldHint, ReadOnlyHint: a.ReadOnlyHint, Title: a.Title,
+		}
+	}
+	return out
+}
+
+// checkedPrompt returns the part of p that is scanned and pinned.
+func checkedPrompt(p *mcp.Prompt) *mcp.Prompt {
+	out := &mcp.Prompt{Name: p.Name, Title: p.Title, Description: p.Description}
+	for _, a := range p.Arguments {
+		if a != nil {
+			out.Arguments = append(out.Arguments, &mcp.PromptArgument{Name: a.Name, Title: a.Title, Description: a.Description, Required: a.Required})
+		}
+	}
+	return out
+}
+
+// checkedResource returns the part of r that is scanned and pinned, with
+// its size, and its annotations if they hold no free text: known audience
+// roles, a priority from 0 to 1 and an RFC 3339 time.
+func checkedResource(r *mcp.Resource) *mcp.Resource {
+	out := &mcp.Resource{URI: r.URI, Name: r.Name, Title: r.Title, Description: r.Description, MIMEType: r.MIMEType, Size: r.Size}
+	if a := r.Annotations; a != nil && wellFormed(a) {
+		c := *a
+		c.Audience = slices.Clone(a.Audience)
+		out.Annotations = &c
+	}
+	return out
+}
+
+func wellFormed(a *mcp.Annotations) bool {
+	for _, role := range a.Audience {
+		if role != "user" && role != "assistant" {
+			return false
+		}
+	}
+	if a.LastModified != "" {
+		if _, err := time.Parse(time.RFC3339, a.LastModified); err != nil {
+			return false
+		}
+	}
+	return a.Priority >= 0 && a.Priority <= 1
 }
