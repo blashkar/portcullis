@@ -126,7 +126,8 @@ type fakeOllama struct {
 	// maxBytes, if set, refuses text longer than this many bytes, as
 	// Ollama refuses a prompt longer than the context. truncateAt, if
 	// set, instead judges only that many bytes of a longer text and
-	// reports a full context, as older Ollama versions did.
+	// reports a full context, as an Ollama that cuts the text instead of
+	// refusing it would.
 	maxBytes, truncateAt int
 
 	mu       sync.Mutex
