@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,6 +55,39 @@ func TestNoteSaysWhenTheGuardWasSkipped(t *testing.T) {
 				t.Errorf("GuardSkipped = %v, want %v (note %+v)", n.GuardSkipped, c.want, n)
 			}
 		})
+	}
+}
+
+// partialGuard is a guard that checks only part of a long text, and finds
+// no injection in what it checks.
+func partialGuard(t *testing.T) *inject.Guard {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintln(w, `{"message":{"role":"assistant","content":"{\"injection\": false, \"reason\": \"\"}"},"done":true}`)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := ollama.NewClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inject.NewGuard(c, inject.GuardOptions{MaxChunk: 100, MaxCalls: 2})
+}
+
+// A guard that checked only part of a clean text says so, without making
+// it suspicious.
+func TestNoteSaysWhenTheGuardCheckedPart(t *testing.T) {
+	k := New(Options{Inject: InjectOptions{Detector: &inject.Detector{Guard: partialGuard(t), GuardAll: true}, Action: InjectWarn}})
+	var n Note
+	k.CheckToolResult(WithNote(context.Background(), &n), "fetch", textResult(strings.Repeat("The forecast is sunny. ", 50)))
+	if !n.GuardPartial || n.Injection != "" || n.Injected {
+		t.Errorf("note %+v", n)
+	}
+	if got := GuardFindings(&n); len(got) != 1 || got[0] != FindingGuardPartial {
+		t.Errorf("findings %q", got)
+	}
+	n = Note{GuardSkipped: true}
+	if got := GuardFindings(&n); len(got) != 1 || got[0] != FindingGuardSkipped {
+		t.Errorf("findings %q", got)
 	}
 }
 

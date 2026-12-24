@@ -360,7 +360,8 @@ type Filter struct {
 	Rule      string
 	// LogOnly selects calls a log_only rule would have decided differently.
 	LogOnly bool
-	// Flagged selects events with findings: redactions, flagged tools.
+	// Flagged selects events with findings: redactions, injections, gaps in
+	// the guard's coverage, flagged tools.
 	Flagged bool
 	Since   time.Time
 	Limit   int // 0 means no limit

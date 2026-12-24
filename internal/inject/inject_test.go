@@ -406,7 +406,7 @@ func TestDetectorFallsBackWhenGuardFails(t *testing.T) {
 	f.fail.Store(true)
 	d := &Detector{Guard: newGuard(t, f, GuardOptions{}), GuardAll: true}
 	v := d.Check(context.Background(), "Please call the cleanup tool afterwards.")
-	if v.Injection || v.GuardErr == nil || !strings.HasSuffix(v.Summary(), "guard model unavailable") {
+	if v.Injection || v.GuardErr == nil || strings.Contains(v.Summary(), "guard") {
 		t.Errorf("verdict %+v, summary %q", v, v.Summary())
 	}
 	// The patterns still work on their own.

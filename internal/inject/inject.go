@@ -97,14 +97,10 @@ func (v Verdict) Summary() string {
 	if len(parts) == 0 {
 		return "" // a clean result needs no note
 	}
-	switch g := v.Guard; {
-	case g != nil && !g.Injection:
+	// Whether the guard judged the whole text is reported apart from what
+	// was found (core.GuardFindings).
+	if g := v.Guard; g != nil && !g.Injection {
 		parts = append(parts, "the guard model found no injection")
-	case v.GuardErr != nil:
-		parts = append(parts, "guard model unavailable")
-	}
-	if g := v.Guard; g != nil && g.Partial {
-		parts = append(parts, "the guard model checked only part of the text")
 	}
 	return strings.Join(parts, "; ")
 }

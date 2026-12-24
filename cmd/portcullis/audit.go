@@ -50,7 +50,7 @@ it shows the most recent session; --session all searches every session.`,
   portcullis audit --failed --payloads
   portcullis audit --blocked --session all
   portcullis audit --log-only        # what log_only rules would have changed
-  portcullis audit --flagged --session all   # redactions, flagged and held tools
+  portcullis audit --flagged --session all   # redactions, injections, guard gaps, flagged and held tools
   portcullis audit sessions
   portcullis audit show 42           # one message in full, with anything withheld`,
 		Args: cobra.NoArgs,
@@ -74,7 +74,7 @@ it shows the most recent session; --session all searches every session.`,
 	f.StringVar(&opts.decision, "decision", "", "only calls with this policy decision: allow, deny, require_approval, approved, rate_limit or held")
 	f.StringVar(&opts.rule, "rule", "", "only calls this policy rule decided, or would have")
 	f.BoolVar(&opts.logOnly, "log-only", false, "only calls a log_only rule would have decided differently")
-	f.BoolVar(&opts.flagged, "flagged", false, "only messages with findings: redacted secrets, flagged or held tools")
+	f.BoolVar(&opts.flagged, "flagged", false, "only messages with findings: redacted secrets, injections, gaps in guard checks, flagged or held tools")
 	f.DurationVar(&opts.since, "since", 0, "only messages from this long ago, such as 1h")
 	f.BoolVarP(&opts.payloads, "payloads", "p", false, "show each message's params and result")
 
