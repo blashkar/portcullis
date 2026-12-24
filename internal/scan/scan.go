@@ -224,10 +224,15 @@ func scanText(where, text string) []Finding {
 		out = append(out, f)
 	}
 	// Match against the text with invisible characters removed, so they
-	// can't be used to split a phrase the patterns look for.
+	// can't be used to split a phrase the patterns look for, and other
+	// spaces made plain: RE2's \s is ASCII only, so a no-break or
+	// ideographic space would split one too.
 	visible := strings.Map(func(r rune) rune {
-		if isInvisible(r) {
+		switch {
+		case isInvisible(r):
 			return -1
+		case r > unicode.MaxASCII && unicode.IsSpace(r):
+			return ' '
 		}
 		return r
 	}, text)

@@ -579,7 +579,8 @@ func syncDir(dir string) error {
 	return nil
 }
 
-// writeAtomic replaces path with data, so a reader never sees half a file.
+// writeAtomic replaces path with data, so a reader never sees half a file,
+// keeping its permissions; a new file gets 0644.
 func writeAtomic(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
@@ -590,7 +591,12 @@ func writeAtomic(path string, data []byte) error {
 		_ = tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(0o644); err != nil {
+	// Keep the file's permissions: one someone made private stays so.
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
 		return err
 	}

@@ -86,6 +86,9 @@ type Options struct {
 	// connected, for tests, is called when an upstream's session is up,
 	// before Connect sets the upstream up.
 	connected func()
+	// registered, for tests, is called once an upstream is registered,
+	// before its first listing.
+	registered func()
 }
 
 // Gateway is the aggregating MCP server.
@@ -236,6 +239,9 @@ func (g *Gateway) Connect(ctx context.Context, name string, t mcp.Transport) err
 	g.upstreams[name] = u
 	g.mu.Unlock()
 
+	if g.opts.registered != nil {
+		g.opts.registered()
+	}
 	if err := g.firstSync(ctx, u); err != nil {
 		// Don't leave half an upstream behind: what was added would be
 		// offered with nothing to answer it, and the process would run on.

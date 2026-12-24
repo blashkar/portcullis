@@ -291,3 +291,17 @@ func TestLegacyResourceHeldBeforeAFirstRun(t *testing.T) {
 		}
 	}
 }
+
+// Writing the pin file keeps its permissions.
+func TestWriteKeepsPermissions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pins.json")
+	if err := os.WriteFile(path, []byte(`{"version": 1, "tools": {}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(path, TrustNew).Check("n", false, map[string]Definition{"n__a": def("a")}); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", fi.Mode().Perm())
+	}
+}
