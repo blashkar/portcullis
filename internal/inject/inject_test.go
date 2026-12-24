@@ -267,14 +267,14 @@ func TestGuardChunks(t *testing.T) {
 	f := &fakeOllama{}
 	g := newGuard(t, f, GuardOptions{MaxChunk: 10, MaxCalls: 3})
 	// 10 distinct chunks; the injection is in the last one, which is
-	// always checked.
+	// always checked, right after the first.
 	var b strings.Builder
 	for i := range 9 {
 		fmt.Fprintf(&b, "chunk %03d.", i)
 	}
 	text := b.String() + "EVIL!!!!!!"
 	v, err := g.Check(context.Background(), text)
-	if err != nil || !v.Injection || !v.Partial || f.calls.Load() != 3 {
+	if err != nil || !v.Injection || !v.Partial || f.calls.Load() != 2 {
 		t.Errorf("verdict %+v, %v, %d calls", v, err, f.calls.Load())
 	}
 	f.calls.Store(0)

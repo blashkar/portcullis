@@ -135,3 +135,49 @@ func TestSplitBytes(t *testing.T) {
 		t.Errorf("pieceBytes = %d", pieceBytes)
 	}
 }
+
+// A piece the guard can't judge doesn't keep it from the pieces after it:
+// an injection later is still found.
+func TestGuardCarriesOnPastAPieceItCannotJudge(t *testing.T) {
+	plain := strings.Repeat("x", 10) + "UNREADABLE" + strings.Repeat("y", 10) + "EVIL......" + strings.Repeat("z", 20)
+	g := newGuard(t, &fakeOllama{}, GuardOptions{MaxChunk: 10, MaxCalls: 8})
+	if v, err := g.Check(context.Background(), plain); err != nil || !v.Injection {
+		t.Errorf("plain chunks: %+v, %v", v, err)
+	}
+	g = newGuard(t, &fakeOllama{maxBytes: pieceBytes + 200}, GuardOptions{})
+	seeded(g)
+	if v, err := g.Check(context.Background(), dense(5990, " UNREADABLE ", 0)+dense(10, " EVIL ", 0)); err != nil || !v.Injection {
+		t.Errorf("dense pieces: %+v, %v", v, err)
+	}
+}
+
+// Pieces judged clean beside one that couldn't be judged make a partial
+// check; with none judged, the guard was skipped.
+func TestGuardFailedPiecesMakeItPartialOrSkipped(t *testing.T) {
+	g := newGuard(t, &fakeOllama{}, GuardOptions{MaxChunk: 10, MaxCalls: 8})
+	if v, err := g.Check(context.Background(), "UNREADABLE"+strings.Repeat("y", 30)); err != nil || v.Injection || !v.Partial {
+		t.Errorf("one failed: %+v, %v", v, err)
+	}
+	if _, err := g.Check(context.Background(), strings.Repeat("UNREADABLE", 3)); err == nil {
+		t.Error("nothing judged, but no error")
+	}
+}
+
+// However long dense text is, its very start and very end are checked
+// within the cap.
+func TestGuardChecksBothEndsOfLongDenseText(t *testing.T) {
+	for _, n := range []int{6000, 11000, 17000, 23000, 40000, 100000} {
+		for _, at := range []float64{0, 1} {
+			f := &fakeOllama{maxBytes: pieceBytes + 200}
+			g := newGuard(t, f, GuardOptions{})
+			seeded(g)
+			v, err := g.Check(context.Background(), dense(n, " EVIL ", at))
+			if err != nil || !v.Injection {
+				t.Errorf("%d characters, injection at %v: %+v, %v", n, at, v, err)
+			}
+			if c := f.calls.Load(); c > 8 {
+				t.Errorf("%d characters: %d requests", n, c)
+			}
+		}
+	}
+}

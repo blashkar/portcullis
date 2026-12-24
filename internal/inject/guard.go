@@ -127,26 +127,47 @@ func (g *Guard) Check(ctx context.Context, text string) (GuardVerdict, error) {
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
 
-	chunks, partial := g.pick(g.chunks(text), g.maxCalls)
+	var queue []piece
+	for i, c := range g.chunks(text) {
+		queue = append(queue, piece{pos: i, text: c})
+	}
+	queue, partial := g.pick(queue, g.maxCalls, false)
 	v := GuardVerdict{Cached: true}
 	// A chunk the model can't take whole, as dense text such as CJK or
-	// emoji can be, is split into pieces that must fit, within a cap on
-	// the requests for the whole text.
-	calls, limit := 0, 2*g.maxCalls
-	for queue := chunks; len(queue) > 0; {
+	// emoji can be, is a sign the rest may not fit either: everything not
+	// yet judged is cut into pieces that must fit, and those are checked
+	// within a cap on the requests for the whole text.
+	calls, limit, split := 0, 2*g.maxCalls, false
+	judged, failures := 0, 0
+	var lastErr error
+	for len(queue) > 0 {
 		c := queue[0]
 		queue = queue[1:]
-		r, cached, err := g.checkChunk(ctx, c)
+		r, cached, err := g.checkChunk(ctx, c.text)
 		if !cached {
 			calls++
 		}
-		if errors.Is(err, errTooLong) {
-			if pieces := splitBytes(c, pieceBytes, pieceOverlap); len(pieces) > 1 {
-				picked, cut := g.pick(pieces, limit-calls-len(queue))
-				partial = partial || cut
-				queue = append(picked, queue...)
-				continue
+		if errors.Is(err, errTooLong) && !split {
+			split = true
+			var pieces []piece
+			for _, x := range slices.Concat([]piece{c}, queue) {
+				for j, t := range splitBytes(x.text, pieceBytes, pieceOverlap) {
+					pieces = append(pieces, piece{pos: x.pos*1_000_000 + j, text: t})
+				}
 			}
+			slices.SortFunc(pieces, func(a, b piece) int { return a.pos - b.pos })
+			var cut bool
+			queue, cut = g.pick(pieces, limit-calls, judged > 0)
+			partial = partial || cut
+			continue
+		}
+		var te *textError
+		if errors.As(err, &te) {
+			// About this piece alone: the others may still be judged, and
+			// one that comes first mustn't shield the rest.
+			failures++
+			lastErr = err
+			continue
 		}
 		if err != nil {
 			// A caller that gave up on its call, or whose own deadline
@@ -156,11 +177,19 @@ func (g *Guard) Check(ctx context.Context, text string) (GuardVerdict, error) {
 			}
 			return GuardVerdict{}, err
 		}
+		judged++
 		v.Cached = v.Cached && cached
 		if *r.Injection {
 			v.Injection, v.Reason = true, r.Reason
 			break
 		}
+	}
+	if !v.Injection && failures > 0 {
+		if judged == 0 {
+			// Nothing was judged: the guard was skipped for this text.
+			return GuardVerdict{}, lastErr
+		}
+		partial = true
 	}
 	v.Partial = partial
 	return v, nil
@@ -403,18 +432,32 @@ func (g *Guard) chunks(text string) []string {
 	return out
 }
 
-// pick chooses at most n of pieces to check, and reports whether it left
-// any out. The first and the last are always checked, so a text is never
-// covered less than at its start and end; the others are chosen at
-// random, never from the text, so a text can't tell which part goes
-// unchecked, and checking it again covers other parts.
-func (g *Guard) pick(pieces []string, n int) ([]string, bool) {
+// piece is a part of a text to check, with its place in the text.
+type piece struct {
+	pos  int
+	text string
+}
+
+// pick chooses at most n of pieces, which are in text order, to check,
+// and reports whether it left any out. The first and the last are always
+// checked, so a text is never covered less than at its start and end, and
+// they go first, so running out of time costs the middle; the others are
+// chosen at random, never from the text, so a text can't tell which part
+// goes unchecked, and checking it again covers other parts. With room for
+// one, it is the last if preferLast, as when the start was judged already.
+func (g *Guard) pick(pieces []piece, n int, preferLast bool) ([]piece, bool) {
+	last := len(pieces) - 1
 	if len(pieces) <= n {
+		if len(pieces) > 2 {
+			return slices.Concat([]piece{pieces[0], pieces[last]}, pieces[1:last]), false
+		}
 		return pieces, false
 	}
 	switch {
 	case n <= 0:
 		return nil, true
+	case n == 1 && preferLast:
+		return pieces[last:], true
 	case n == 1:
 		return pieces[:1], true
 	}
@@ -426,11 +469,11 @@ func (g *Guard) pick(pieces []string, n int) ([]string, bool) {
 		j := g.randN(i + 1)
 		middle[i], middle[j] = middle[j], middle[i]
 	}
-	keep := slices.Concat(middle[:n-2], []int{0, len(pieces) - 1})
+	keep := middle[:n-2]
 	slices.Sort(keep)
-	out := make([]string, len(keep))
-	for i, k := range keep {
-		out[i] = pieces[k]
+	out := []piece{pieces[0], pieces[last]}
+	for _, k := range keep {
+		out = append(out, pieces[k])
 	}
 	return out, true
 }
