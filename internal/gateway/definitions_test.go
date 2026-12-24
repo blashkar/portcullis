@@ -95,7 +95,7 @@ func TestPromptRugPullIsHeldUntilApproved(t *testing.T) {
 	}, "Summarize it.")
 	eventually(t, "the changed prompt to be withdrawn", func() bool { return len(h.promptNames()) == 0 })
 	msg := heldError(t, h.getPrompt("d__summarize"))
-	if !strings.Contains(msg, "prompt:d__summarize is held back") || !strings.Contains(msg, "portcullis pin approve prompt:d__summarize") {
+	if !strings.Contains(msg, "prompt:d__summarize is held back") || !strings.Contains(msg, "portcullis pin diff prompt:d__summarize`, which prints the command") {
 		t.Errorf("message = %s", msg)
 	}
 	e, ok := h.rec.find(func(e audit.Event) bool { return e.Method == "definition/changed" })
@@ -139,7 +139,7 @@ func TestResourceRugPullIsHeldUntilApproved(t *testing.T) {
 		return slices.Equal(h.resourceURIs(), []string{"notes://todo|"})
 	})
 	msg := heldError(t, h.readResource("notes://meeting"))
-	if !strings.Contains(msg, "resource@n:notes://meeting is held back") || !strings.Contains(msg, "portcullis pin approve resource@n:notes://meeting") {
+	if !strings.Contains(msg, "resource@n:notes://meeting is held back") || !strings.Contains(msg, "portcullis pin diff resource@n:notes://meeting`") {
 		t.Errorf("message = %s", msg)
 	}
 	if err := h.readResource("notes://todo"); err != nil {

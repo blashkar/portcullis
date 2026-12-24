@@ -74,3 +74,58 @@ func TestPinAmbiguousResourceName(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// pin diff prints the command that approves exactly what it showed, and
+// approve with that hash refuses anything else.
+func TestPinApproveByHash(t *testing.T) {
+	d1, d2 := resDef("First."), resDef("Second.")
+	path := writePins(t, map[string]*pin.Entry{"resource@docs:notes://todo": pendingEntry(d1, "docs")})
+	opts := pinOptions{file: path}
+	var out bytes.Buffer
+	if err := runPinDiff(&out, opts, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := "portcullis pin approve resource@docs:notes://todo@" + d1.Hash()
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("diff doesn't suggest %q:\n%s", want, out.String())
+	}
+	// The server offers something else before the person approves.
+	if _, err := pin.Open(path, pin.HoldNew).Check("docs", false, map[string]pin.Definition{"resource@docs:notes://todo": d2}); err != nil {
+		t.Fatal(err)
+	}
+	err := runPinApprove(&bytes.Buffer{}, opts, []string{"resource@docs:notes://todo@" + d1.Hash()})
+	if err == nil || !strings.Contains(err.Error(), "isn't "+d1.Hash()) {
+		t.Errorf("approved a definition nobody reviewed: %v", err)
+	}
+	// The old resource name with a hash works too, and a bare name says
+	// which hash it approved.
+	out.Reset()
+	if err := runPinApprove(&out, opts, []string{"resource:notes://todo@" + d2.Hash()}); err != nil || !strings.Contains(out.String(), "("+d2.Hash()+")") {
+		t.Errorf("approve with the old name: %v, %s", err, out.String())
+	}
+}
+
+// Suggested commands quote what the server named, and none is suggested
+// for a name with characters a person can't see.
+func TestPinSuggestedCommandsAreQuoted(t *testing.T) {
+	d := def("x")
+	for _, c := range []struct{ name, want string }{
+		{"fs__x; touch pwned", "portcullis pin approve 'fs__x; touch pwned@" + d.Hash() + "'"},
+		{"fs__$(touch pwned)", "portcullis pin approve 'fs__$(touch pwned)@" + d.Hash() + "'"},
+		{"fs__x\ntouch pwned", "no command is suggested"},
+		{"fs__\u202ex", "no command is suggested"},
+	} {
+		path := writePins(t, map[string]*pin.Entry{c.name: pendingEntry(d, "fs")})
+		var out bytes.Buffer
+		if err := runPinDiff(&out, pinOptions{file: path}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), c.want) {
+			t.Errorf("%q:\n%s", c.name, out.String())
+		}
+	}
+}
+
+func def(desc string) pin.Definition {
+	return pin.FromTool(&model.Tool{Name: "x", Description: desc, InputSchema: map[string]any{"type": "object"}})
+}

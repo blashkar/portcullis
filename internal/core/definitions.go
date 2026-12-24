@@ -61,7 +61,10 @@ func (c *Core) Check(server string, firstRun bool, offered map[string]Offering, 
 		if sc.Enabled && !ignored {
 			tc.Findings = o.Scan()
 		}
-		review := "review it with `portcullis pin diff " + key + "` and approve it with `portcullis pin approve " + key + "`"
+		review := "review it with `portcullis pin list` and `portcullis pin diff`, which prints the command that approves it"
+		if arg, ok := pin.ShellArg(key); ok {
+			review = "review it with `portcullis pin diff " + arg + "`, which prints the command that approves it"
+		}
 		switch {
 		case tc.Status == pin.Changed:
 			tc.Held = "its definition changed since it was approved; " + review
