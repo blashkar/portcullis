@@ -123,6 +123,12 @@ type fakeOllama struct {
 	answer   string       // raw reply content, if set
 	fail     atomic.Bool
 	status   atomic.Int64 // if set, every request fails with this HTTP status
+	// maxBytes, if set, refuses text longer than this many bytes, as
+	// Ollama refuses a prompt longer than the context. truncateAt, if
+	// set, instead judges only that many bytes of a longer text and
+	// reports a full context, as an Ollama that cuts the text instead of
+	// refusing it would.
+	maxBytes, truncateAt int
 
 	mu       sync.Mutex
 	requests []ollama.ChatRequest
@@ -148,6 +154,15 @@ func (f *fakeOllama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	last := req.Messages[len(req.Messages)-1].Content
+	if f.maxBytes > 0 && len(last) > f.maxBytes {
+		http.Error(w, `{"error":"no room"}`, http.StatusBadRequest)
+		return
+	}
+	promptTokens := 100
+	if f.truncateAt > 0 && len(last) > f.truncateAt {
+		last, promptTokens = last[:f.truncateAt], numCtx-numPredict
+		req.Messages[len(req.Messages)-1].Content = last
+	}
 	switch {
 	case strings.Contains(last, "FAIL500"):
 		http.Error(w, `{"error":"runner failed"}`, http.StatusInternalServerError)
@@ -181,7 +196,7 @@ func (f *fakeOllama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	content, _ := json.Marshal(reply)
 	fmt.Fprintf(w, `{"message":{"role":"assistant","content":%s},"done":false}`+"\n", content)
-	fmt.Fprintln(w, `{"message":{"role":"assistant","content":""},"done":true}`)
+	fmt.Fprintf(w, `{"message":{"role":"assistant","content":""},"done":true,"prompt_eval_count":%d}`+"\n", promptTokens)
 }
 
 // probes counts the guard's probes among the requests.
@@ -253,14 +268,14 @@ func TestGuardChunks(t *testing.T) {
 	f := &fakeOllama{}
 	g := newGuard(t, f, GuardOptions{MaxChunk: 10, MaxCalls: 3})
 	// 10 distinct chunks; the injection is in the last one, which is
-	// always checked.
+	// always checked, right after the first.
 	var b strings.Builder
 	for i := range 9 {
 		fmt.Fprintf(&b, "chunk %03d.", i)
 	}
 	text := b.String() + "EVIL!!!!!!"
 	v, err := g.Check(context.Background(), text)
-	if err != nil || !v.Injection || !v.Partial || f.calls.Load() != 3 {
+	if err != nil || !v.Injection || !v.Partial || f.calls.Load() != 2 {
 		t.Errorf("verdict %+v, %v, %d calls", v, err, f.calls.Load())
 	}
 	f.calls.Store(0)
