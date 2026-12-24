@@ -2,9 +2,12 @@ package redact
 
 import (
 	"encoding/json"
+	"fmt"
+	"math/rand/v2"
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // The fake secrets are built at run time, so the source has nothing that
@@ -269,4 +272,180 @@ func FuzzValueUnderKey(f *testing.F) {
 			}
 		}
 	})
+}
+
+// A custom rule written against JSON text, quotes and all, redacts the
+// structured value too, mapped back through any escapes.
+func TestValueUnderKeyJSONForm(t *testing.T) {
+	r := New(Rule{Name: "quoted", Pattern: regexp.MustCompile(`"vault"\s*:\s*"(?P<secret>[^"]+)"`)})
+	for _, c := range []struct{ value, want string }{
+		{"s3cr3t", "[REDACTED:quoted]"},
+		{"pässwörd", "[REDACTED:quoted]"},
+		{"a\nb", "[REDACTED:quoted]"},
+		{`ab"cd`, "[REDACTED:quoted]cd"},
+		{"<tag>", "[REDACTED:quoted]"},
+	} {
+		m := map[string]any{"vault": c.value}
+		counts := Counts{}
+		r.Value(m, counts)
+		if m["vault"] != c.want || counts.N("quoted") != 1 {
+			t.Errorf("%q: %q, %v", c.value, m["vault"], counts)
+		}
+	}
+	// Found by both forms, counted once, and no marker inside a marker.
+	both := New(Rule{Name: "pw", Pattern: regexp.MustCompile(`"?pw"?\s*[:=]\s*"?(?P<secret>[a-z0-9]{6,})`)})
+	m := map[string]any{"pw": "abc123"}
+	counts := Counts{}
+	both.Value(m, counts)
+	if m["pw"] != "[REDACTED:pw]" || counts.N("pw") != 1 {
+		t.Errorf("both forms: %q, %v", m["pw"], counts)
+	}
+}
+
+// The built-in rules take quotes as optional, so the JSON form of a pair
+// finds nothing in a value that the "key: value" form doesn't, and the
+// JSON pass is skipped for them. The exception, accepted: a value with a
+// tab or line break, which JSON writes as \t or \n, can match in JSON
+// text where the real character ends the match; such values are left out
+// here, and TestBuiltInRulesJSONException shows it.
+func TestBuiltInRulesNeedNoJSONPass(t *testing.T) {
+	r := New()
+	keys := []string{"password", "db_pwd", "client_secret", "api_key", "aws_secret_access_key", "auth_token", "note", "url"}
+	values := []string{
+		awsKey, awsSecret, ghToken, ghPAT, antKey, slack, stripe, google, jwt, pemKey,
+		"hunter2hunter2", "https://u:p4ssw0rd@example.org/x", `quo"ted-secret-1`, "with space secret", "short",
+	}
+	for _, k := range keys {
+		for _, v := range values {
+			b, _ := json.Marshal(map[string]string{k: v})
+			text, _ := r.String(string(b))
+			m := map[string]any{k: v}
+			r.Value(m, Counts{})
+			wantRedacted := !strings.Contains(text, string(b[len(k)+5:len(b)-2]))
+			if wantRedacted && m[k] == v {
+				t.Errorf("%s=%q: redacted in JSON text %s, not in the value", k, v, text)
+			}
+		}
+	}
+}
+
+// A number's JSON form has no quotes, and rules written for it apply.
+func TestValueUnderKeyJSONNumber(t *testing.T) {
+	r := New(Rule{Name: "acct", Pattern: regexp.MustCompile(`"acct"\s*:\s*(?P<secret>\d{6,})`)})
+	for _, n := range []any{12345678.0, json.Number("12345678")} {
+		m := map[string]any{"acct": n}
+		r.Value(m, Counts{})
+		if m["acct"] != "[REDACTED:acct]" {
+			t.Errorf("%T: %v", n, m["acct"])
+		}
+	}
+}
+
+func benchValue(b *testing.B, r *Redactor, fields, size int) {
+	v := map[string]any{}
+	for i := range fields {
+		v[fmt.Sprintf("field_%d", i)] = strings.Repeat("abc def \"x\" ", size/12+1)[:size]
+	}
+	b.ResetTimer()
+	for b.Loop() {
+		r.Value(cloneMap(v), Counts{})
+	}
+}
+
+func cloneMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func BenchmarkValueWide(b *testing.B) {
+	b.Run("defaults", func(b *testing.B) { benchValue(b, New(), 4000, 240) })
+	b.Run("custom", func(b *testing.B) {
+		benchValue(b, New(Rule{Name: "quoted", Pattern: regexp.MustCompile(`"vault"\s*:\s*"(?P<secret>[^"]+)"`)}), 4000, 240)
+	})
+}
+
+func BenchmarkValueMany(b *testing.B) {
+	b.Run("defaults", func(b *testing.B) { benchValue(b, New(), 40000, 24) })
+	b.Run("custom", func(b *testing.B) {
+		benchValue(b, New(Rule{Name: "quoted", Pattern: regexp.MustCompile(`"vault"\s*:\s*"(?P<secret>[^"]+)"`)}), 40000, 24)
+	})
+}
+
+// The accepted exception to the built-in rules needing no JSON pass.
+func TestBuiltInRulesJSONException(t *testing.T) {
+	for _, v := range []string{"tab\there1234", "line\nbreak1234"} {
+		b, _ := json.Marshal(map[string]string{"password": v})
+		text, _ := New().String(string(b))
+		m := map[string]any{"password": v}
+		New().Value(m, Counts{})
+		if !strings.Contains(text, "[REDACTED") || m["password"] != v {
+			t.Errorf("%q: the exception no longer holds (text %s, value %q); update the comment on underKeyJSON", v, text, m["password"])
+		}
+	}
+}
+
+// A rule copied from pretty-printed JSON, with a space after the colon,
+// applies to the value too, for strings and numbers, counted once.
+func TestValueUnderKeyPrettyJSON(t *testing.T) {
+	r := New(
+		Rule{Name: "vault", Pattern: regexp.MustCompile(`"vault": "(?P<secret>[^"]+)"`)},
+		Rule{Name: "acct", Pattern: regexp.MustCompile(`"acct": (?P<secret>\d{6,})`)},
+	)
+	m := map[string]any{"vault": "s3cr3tvalue", "acct": 12345678.0}
+	counts := Counts{}
+	r.Value(m, counts)
+	if m["vault"] != "[REDACTED:vault]" || m["acct"] != "[REDACTED:acct]" || counts.N("vault") != 1 || counts.N("acct") != 1 {
+		t.Errorf("%v, %v", m, counts)
+	}
+}
+
+// The walker maps spans of an encoded value back as a table of every
+// byte's encoded position would, on a long value full of escapes.
+func TestWalkerMatchesAReferenceTable(t *testing.T) {
+	r := rand.New(rand.NewPCG(11, 12))
+	parts := []string{"a", "é", "\"", "\\", "\n", "\t", "\x01", "\u2028", "😀", "\xff", "z"}
+	var b strings.Builder
+	for range 5000 {
+		b.WriteString(parts[r.IntN(len(parts))])
+	}
+	s := b.String()
+	enc := escapeJSON(s)
+	// The reference: where each byte of s starts in enc.
+	at := make([]int, len(s)+1)
+	pos := 0
+	for i := 0; i < len(s); {
+		c, n := utf8.DecodeRuneInString(s[i:])
+		for j := i; j < i+n; j++ {
+			at[j] = pos
+		}
+		pos += len(escapeRune(c, n))
+		i += n
+	}
+	at[len(s)] = pos
+	ref := func(start, end int) (int, int) {
+		from := 0
+		for i := range len(s) {
+			if at[i] <= start && (i == 0 || at[i-1] != at[i]) {
+				from = i
+			}
+		}
+		to := len(s)
+		for i := len(s); i >= 0; i-- {
+			if at[i] >= end {
+				to = i
+			}
+		}
+		return from, to
+	}
+	w := newWalker(s, enc)
+	for start := 0; start < len(enc)-40; start += 37 + r.IntN(200) {
+		end := start + 1 + r.IntN(30)
+		from, to := w.span(start, end)
+		if rf, rt := ref(start, end); from != rf || to != rt {
+			t.Fatalf("span(%d, %d) = [%d, %d), want [%d, %d)", start, end, from, to, rf, rt)
+		}
+	}
 }
