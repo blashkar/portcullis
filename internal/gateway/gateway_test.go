@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/blashkar/portcullis/internal/audit"
+	"github.com/blashkar/portcullis/internal/pin"
 	"github.com/blashkar/portcullis/internal/policy"
 )
 
@@ -508,5 +510,29 @@ func TestProgressReachesClient(t *testing.T) {
 	defer mu.Unlock()
 	if strings.Join(got, " ") != "tok-7:1/3 tok-7:2/3 tok-7:3/3" {
 		t.Errorf("progress = %v", got)
+	}
+}
+
+// A server can announce a changed list while Connect is still setting it
+// up. The refresh waits for that and for the first listing, so it doesn't
+// race with it, isn't lost, and doesn't hold what the first run pins.
+func TestListChangedDuringConnect(t *testing.T) {
+	up := newUpstream("fs")
+	noop := func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return &mcp.CallToolResult{}, nil
+	}
+	up.AddTool(&mcp.Tool{Name: "early", InputSchema: map[string]any{"type": "object"}}, noop)
+	pins := filepath.Join(t.TempDir(), "pins.json")
+	h := startWith(t, map[string]*mcp.Server{"fs": up}, func(o *Options) {
+		o.Pins = pin.Open(pins, pin.HoldAfterFirst)
+		o.connected = func() {
+			// Sends tools/list_changed to the session just made.
+			up.AddTool(&mcp.Tool{Name: "late", InputSchema: map[string]any{"type": "object"}}, noop)
+			time.Sleep(100 * time.Millisecond) // time for a refresh to start
+		}
+	})
+	eventually(t, "the late tool to be offered", func() bool { return slices.Contains(h.toolNames(), "fs__late") })
+	if held := h.gw.Held(); len(held) != 0 {
+		t.Errorf("held: %v", held)
 	}
 }
