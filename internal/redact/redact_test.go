@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -137,6 +138,48 @@ func TestValueRedactsKeys(t *testing.T) {
 	}
 }
 
+// A string under a key is redacted as the same pair would be in text, so
+// {"password": "..."} in structured content agrees with its text copy.
+// Custom rules that need the key count too.
+func TestValueUsesTheKeyAsContext(t *testing.T) {
+	r := New(Rule{Name: "deploy_token", Pattern: regexp.MustCompile(`(?i)deploy_token["']?\s*[:=]\s*["']?(?P<secret>[a-z0-9]{6,})`)})
+	cases := []struct {
+		key, value string
+		redacted   bool
+	}{
+		{"password", "hunter2hunter2", true},
+		{"db.password", "hunter2hunter2", true},
+		{"client_secret", "c0ffeec0ffee", true},
+		{"aws_secret_access_key", awsSecret, true},
+		{"deploy_token", "abc123", true},
+		{"password", "short", false},                   // under 8 characters
+		{"password", "is required here", false},        // prose
+		{"passwords", "hunter2hunter2", false},         // not the key the text rule names
+		{"note", "hunter2hunter2", false},              // no secret key
+		{"password", "[REDACTED:github_token]", false}, // already redacted
+	}
+	for _, c := range cases {
+		m := map[string]any{c.key: c.value}
+		b, _ := json.Marshal(m)
+		text, _ := r.String(string(b))
+		counts := Counts{}
+		r.Value(m, counts)
+		got := m[c.key].(string)
+		if (got != c.value) != c.redacted || strings.Contains(text, c.value) != !c.redacted {
+			t.Errorf("%s=%q: value %q, text %s", c.key, c.value, got, text)
+		}
+		if c.redacted && len(counts) == 0 {
+			t.Errorf("%s: not counted", c.key)
+		}
+	}
+	// Nested, and in a list of objects.
+	v := map[string]any{"db": map[string]any{"password": "hunter2hunter2"}, "users": []any{map[string]any{"api_key": "k3yk3yk3yk3y"}}}
+	r.Value(v, Counts{})
+	if b, _ := json.Marshal(v); strings.Contains(string(b), "hunter2") || strings.Contains(string(b), "k3yk3y") {
+		t.Errorf("nested: %s", b)
+	}
+}
+
 func TestNilRedactor(t *testing.T) {
 	var r *Redactor
 	if got, c := r.String(ghToken); got != ghToken || c != nil {
@@ -154,6 +197,76 @@ func FuzzRedact(f *testing.F) {
 		// Redacting is idempotent: nothing in the output looks like a secret.
 		if twice, c := r.String(once); twice != once || c != nil {
 			t.Errorf("%q -> %q -> %q (%v)", s, once, twice, c)
+		}
+	})
+}
+
+// A rule without a secret group, a key that holds a secret itself, and
+// numbers: the value is still redacted as its text form is.
+func TestValueUnderKeyOtherForms(t *testing.T) {
+	r := New(Rule{Name: "acme", Pattern: regexp.MustCompile(`(?i)acme_code["']?\s*[:=]\s*["']?\w{6,}`)})
+	m := map[string]any{"acme_code": "zx81qq77"}
+	r.Value(m, Counts{})
+	if m["acme_code"] != "[REDACTED:acme]" {
+		t.Errorf("rule without a secret group: %v", m)
+	}
+
+	m = map[string]any{ghToken + ".password": "hunter2hunter2"}
+	counts := Counts{}
+	r.Value(m, counts)
+	if b, _ := json.Marshal(m); strings.Contains(string(b), "hunter2") || strings.Contains(string(b), ghToken) {
+		t.Errorf("secret in the key: %s", b)
+	}
+	// Each secret counts once, though the key's token is matched both on
+	// its own and in the pair.
+	if counts.String() != "github_token, secret_assignment" {
+		t.Errorf("counts = %v", counts)
+	}
+
+	for _, n := range []any{12345678901.0, json.Number("12345678901")} {
+		m := map[string]any{"password": n, "count": n}
+		r.Value(m, Counts{})
+		if m["password"] != "[REDACTED:secret_assignment]" || m["count"] != n {
+			t.Errorf("number %T: %v", n, m)
+		}
+	}
+	m = map[string]any{"password": 1234.0} // under 8 characters
+	r.Value(m, Counts{})
+	if m["password"] != 1234.0 {
+		t.Errorf("short number: %v", m)
+	}
+}
+
+// Quotes and escapes in a value don't stop it being redacted.
+func TestValueUnderKeyWithQuotes(t *testing.T) {
+	m := map[string]any{"password": `hunter2\\hunter2`, "api_key": `'k3yk3yk3yk3y'`}
+	New().Value(m, Counts{})
+	if b, _ := json.Marshal(m); strings.Contains(string(b), "hunter2") || strings.Contains(string(b), "k3yk3y") {
+		t.Errorf("value = %s", b)
+	}
+}
+
+// A value that a rule redacts in "key: value" text is never left whole in
+// structured form.
+func FuzzValueUnderKey(f *testing.F) {
+	for _, c := range [][2]string{{"password", "hunter2hunter2"}, {"acme_code", "zx81qq77"}, {ghToken + ".pwd", "x"}, {"api-key", "'k3yk3yk3yk3y'"}, {"note", "GH=" + ghToken}} {
+		f.Add(c[0], c[1])
+	}
+	r := New(Rule{Name: "acme", Pattern: regexp.MustCompile(`(?i)acme_code["']?\s*[:=]\s*["']?\w{6,}`)})
+	f.Fuzz(func(t *testing.T, k, s string) {
+		if s == "" || strings.Contains(k, s) {
+			return
+		}
+		text, _ := r.String(k + ": " + s)
+		if strings.HasSuffix(text, ": "+s) {
+			return // not redacted in text either
+		}
+		m := map[string]any{k: s}
+		r.Value(m, Counts{})
+		for _, v := range m {
+			if v == s {
+				t.Errorf("%q: %q left whole; text %q", k, s, text)
+			}
 		}
 	})
 }

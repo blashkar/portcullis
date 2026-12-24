@@ -9,10 +9,12 @@ package redact
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -126,6 +128,56 @@ func (r *Redactor) String(s string) (string, Counts) {
 	return s, counts
 }
 
+// underKey redacts s as the value of key k: each rule runs over the pair
+// as "k: s", the way it would read in text, and whatever part of a match
+// falls in the value is replaced. A match that lies wholly in the key is
+// left to the key's own redaction. s has been redacted on its own already.
+func (r *Redactor) underKey(k, s string, counts Counts) string {
+	prefix := k + ": "
+	var found Counts
+	for _, rule := range r.rules {
+		secret := rule.Pattern.SubexpIndex("secret")
+		marker := "[REDACTED:" + rule.Name + "]"
+		var b strings.Builder
+		last := 0 // in s
+		for _, m := range rule.Pattern.FindAllStringSubmatchIndex(prefix+s, -1) {
+			start, end := m[0], m[1]
+			if secret >= 0 && m[2*secret] >= 0 {
+				start, end = m[2*secret], m[2*secret+1]
+			}
+			start = max(start-len(prefix), last)
+			end -= len(prefix)
+			if end <= start || strings.HasPrefix(s[start:], "[REDACTED:") {
+				continue
+			}
+			if found == nil {
+				found = Counts{}
+			}
+			found.add(rule.Name, s[start:end])
+			b.WriteString(s[last:start])
+			b.WriteString(marker)
+			last = end
+		}
+		if last > 0 {
+			b.WriteString(s[last:])
+			s = b.String()
+		}
+	}
+	counts.Add(found)
+	return s
+}
+
+// number returns the JSON text of a number, or "" if x isn't one.
+func number(x any) string {
+	switch n := x.(type) {
+	case float64:
+		return strconv.FormatFloat(n, 'f', -1, 64)
+	case json.Number:
+		return n.String()
+	}
+	return ""
+}
+
 // Value redacts every string in a decoded JSON value, map keys included,
 // in place where it can, and returns the result.
 func (r *Redactor) Value(v any, counts Counts) any {
@@ -140,6 +192,15 @@ func (r *Redactor) Value(v any, counts Counts) any {
 		renames := map[string]string{}
 		for k, x := range v {
 			v[k] = r.Value(x, counts)
+			// A value under a key is redacted as the pair would be in
+			// text. A number that matches becomes the marker string.
+			if str, ok := v[k].(string); ok {
+				v[k] = r.underKey(k, str, counts)
+			} else if n := number(x); n != "" {
+				if out := r.underKey(k, n, counts); out != n {
+					v[k] = out
+				}
+			}
 			if out, c := r.String(k); out != k {
 				counts.Add(c)
 				renames[k] = out
