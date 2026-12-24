@@ -14,8 +14,10 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Rule is one kind of secret.
@@ -167,6 +169,147 @@ func (r *Redactor) underKey(k, s string, counts Counts) string {
 	return s
 }
 
+// underKeyJSON redacts s as the value of key k the way the pair reads in
+// JSON text, "k":"s", for rules written against that, such as ones that
+// need the quotes; quoted is false for a number, which JSON doesn't
+// quote. Only rules added to the defaults run here: the defaults take
+// their quotes as optional, so the "k: s" form covers them. A match is
+// mapped back from the JSON-encoded value to s; one that ends inside an
+// escape covers the whole character.
+func (r *Redactor) underKeyJSON(k, s string, quoted bool, counts Counts) string {
+	extra := r.rules[min(len(DefaultRules), len(r.rules)):]
+	if len(extra) == 0 {
+		return s
+	}
+	prefix := `"` + escapeJSON(k) + `":`
+	if quoted {
+		prefix += `"`
+	}
+	var found Counts
+	enc := escapeJSON(s)
+	for _, rule := range extra {
+		if !quoted {
+			enc = s
+		}
+		pair := prefix + enc
+		if quoted {
+			pair += `"`
+		}
+		ms := rule.Pattern.FindAllStringSubmatchIndex(pair, -1)
+		if ms == nil {
+			continue
+		}
+		at := encodedAt(s, enc) // at[i]: where s's byte i starts in enc
+		secret := rule.Pattern.SubexpIndex("secret")
+		marker := "[REDACTED:" + rule.Name + "]"
+		var b strings.Builder
+		last := 0 // in s
+		for _, m := range ms {
+			start, end := m[0], m[1]
+			if secret >= 0 && m[2*secret] >= 0 {
+				start, end = m[2*secret], m[2*secret+1]
+			}
+			start = max(start-len(prefix), 0)
+			end = min(end-len(prefix), len(enc))
+			if end <= start {
+				continue
+			}
+			// The bytes of s whose encoding the match touches.
+			from := sort.Search(len(s)+1, func(i int) bool { return at[i] > start }) - 1
+			for from > 0 && at[from-1] == at[from] {
+				from-- // to the start of its character
+			}
+			from = max(from, last)
+			to := sort.Search(len(s)+1, func(i int) bool { return at[i] >= end })
+			if to <= from || strings.HasPrefix(s[from:], "[REDACTED:") {
+				continue
+			}
+			if found == nil {
+				found = Counts{}
+			}
+			found.add(rule.Name, s[from:to])
+			b.WriteString(s[last:from])
+			b.WriteString(marker)
+			last = to
+		}
+		if last > 0 {
+			b.WriteString(s[last:])
+			s = b.String()
+			enc = escapeJSON(s)
+		}
+	}
+	counts.Add(found)
+	return s
+}
+
+// escapeJSON returns s as the inside of a JSON string, as encoders commonly
+// write it: quotes, backslashes and control characters escaped, bytes that
+// aren't UTF-8 as U+FFFD, and nothing else, HTML characters included. Most
+// strings need no escaping and are returned as they are.
+func escapeJSON(s string) string {
+	plain := true
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c < 0x20 || c == '"' || c == '\\' || c >= utf8.RuneSelf {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		b.WriteString(escapeRune(r, n))
+		i += n
+	}
+	return b.String()
+}
+
+func escapeRune(r rune, n int) string {
+	switch {
+	case r == utf8.RuneError && n == 1:
+		return "\\ufffd"
+	case r == '"':
+		return `\"`
+	case r == '\\':
+		return `\\`
+	case r == '\n':
+		return `\n`
+	case r == '\r':
+		return `\r`
+	case r == '\t':
+		return `\t`
+	case r < 0x20, r == 0x2028, r == 0x2029:
+		return fmt.Sprintf(`\u%04x`, r)
+	}
+	return string(r)
+}
+
+// encodedAt returns, for each byte of s and one past its end, where it
+// starts in enc, s encoded by escapeJSON; the bytes of a character share
+// the start of its encoding.
+func encodedAt(s, enc string) []int {
+	at := make([]int, len(s)+1)
+	if len(s) == len(enc) && s == enc {
+		for i := range at {
+			at[i] = i
+		}
+		return at
+	}
+	pos := 0
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		for j := i; j < i+n; j++ {
+			at[j] = pos
+		}
+		pos += len(escapeRune(r, n))
+		i += n
+	}
+	at[len(s)] = pos
+	return at
+}
+
 // number returns the JSON text of a number, or "" if x isn't one.
 func number(x any) string {
 	switch n := x.(type) {
@@ -195,9 +338,9 @@ func (r *Redactor) Value(v any, counts Counts) any {
 			// A value under a key is redacted as the pair would be in
 			// text. A number that matches becomes the marker string.
 			if str, ok := v[k].(string); ok {
-				v[k] = r.underKey(k, str, counts)
+				v[k] = r.underKeyJSON(k, r.underKey(k, str, counts), true, counts)
 			} else if n := number(x); n != "" {
-				if out := r.underKey(k, n, counts); out != n {
+				if out := r.underKeyJSON(k, r.underKey(k, n, counts), false, counts); out != n {
 					v[k] = out
 				}
 			}

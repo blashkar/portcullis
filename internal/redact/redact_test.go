@@ -2,6 +2,7 @@ package redact
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"testing"
@@ -268,5 +269,102 @@ func FuzzValueUnderKey(f *testing.F) {
 				t.Errorf("%q: %q left whole; text %q", k, s, text)
 			}
 		}
+	})
+}
+
+// A custom rule written against JSON text, quotes and all, redacts the
+// structured value too, mapped back through any escapes.
+func TestValueUnderKeyJSONForm(t *testing.T) {
+	r := New(Rule{Name: "quoted", Pattern: regexp.MustCompile(`"vault"\s*:\s*"(?P<secret>[^"]+)"`)})
+	for _, c := range []struct{ value, want string }{
+		{"s3cr3t", "[REDACTED:quoted]"},
+		{"pässwörd", "[REDACTED:quoted]"},
+		{"a\nb", "[REDACTED:quoted]"},
+		{`ab"cd`, "[REDACTED:quoted]cd"},
+		{"<tag>", "[REDACTED:quoted]"},
+	} {
+		m := map[string]any{"vault": c.value}
+		counts := Counts{}
+		r.Value(m, counts)
+		if m["vault"] != c.want || counts.N("quoted") != 1 {
+			t.Errorf("%q: %q, %v", c.value, m["vault"], counts)
+		}
+	}
+	// Found by both forms, counted once, and no marker inside a marker.
+	both := New(Rule{Name: "pw", Pattern: regexp.MustCompile(`"?pw"?\s*[:=]\s*"?(?P<secret>[a-z0-9]{6,})`)})
+	m := map[string]any{"pw": "abc123"}
+	counts := Counts{}
+	both.Value(m, counts)
+	if m["pw"] != "[REDACTED:pw]" || counts.N("pw") != 1 {
+		t.Errorf("both forms: %q, %v", m["pw"], counts)
+	}
+}
+
+// The built-in rules take quotes as optional, so the JSON form of a pair
+// finds nothing in a value that the "key: value" form doesn't: the JSON
+// pass is skipped for them.
+func TestBuiltInRulesNeedNoJSONPass(t *testing.T) {
+	r := New()
+	keys := []string{"password", "db_pwd", "client_secret", "api_key", "aws_secret_access_key", "auth_token", "note", "url"}
+	values := []string{
+		awsKey, awsSecret, ghToken, ghPAT, antKey, slack, stripe, google, jwt, pemKey,
+		"hunter2hunter2", "https://u:p4ssw0rd@example.org/x", `quo"ted-secret-1`, "with space secret", "short",
+	}
+	for _, k := range keys {
+		for _, v := range values {
+			b, _ := json.Marshal(map[string]string{k: v})
+			text, _ := r.String(string(b))
+			m := map[string]any{k: v}
+			r.Value(m, Counts{})
+			wantRedacted := !strings.Contains(text, string(b[len(k)+5:len(b)-2]))
+			if wantRedacted && m[k] == v {
+				t.Errorf("%s=%q: redacted in JSON text %s, not in the value", k, v, text)
+			}
+		}
+	}
+}
+
+// A number's JSON form has no quotes, and rules written for it apply.
+func TestValueUnderKeyJSONNumber(t *testing.T) {
+	r := New(Rule{Name: "acct", Pattern: regexp.MustCompile(`"acct"\s*:\s*(?P<secret>\d{6,})`)})
+	for _, n := range []any{12345678.0, json.Number("12345678")} {
+		m := map[string]any{"acct": n}
+		r.Value(m, Counts{})
+		if m["acct"] != "[REDACTED:acct]" {
+			t.Errorf("%T: %v", n, m["acct"])
+		}
+	}
+}
+
+func benchValue(b *testing.B, r *Redactor, fields, size int) {
+	v := map[string]any{}
+	for i := range fields {
+		v[fmt.Sprintf("field_%d", i)] = strings.Repeat("abc def \"x\" ", size/12+1)[:size]
+	}
+	b.ResetTimer()
+	for b.Loop() {
+		r.Value(cloneMap(v), Counts{})
+	}
+}
+
+func cloneMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func BenchmarkValueWide(b *testing.B) {
+	b.Run("defaults", func(b *testing.B) { benchValue(b, New(), 4000, 240) })
+	b.Run("custom", func(b *testing.B) {
+		benchValue(b, New(Rule{Name: "quoted", Pattern: regexp.MustCompile(`"vault"\s*:\s*"(?P<secret>[^"]+)"`)}), 4000, 240)
+	})
+}
+
+func BenchmarkValueMany(b *testing.B) {
+	b.Run("defaults", func(b *testing.B) { benchValue(b, New(), 40000, 24) })
+	b.Run("custom", func(b *testing.B) {
+		benchValue(b, New(Rule{Name: "quoted", Pattern: regexp.MustCompile(`"vault"\s*:\s*"(?P<secret>[^"]+)"`)}), 40000, 24)
 	})
 }
