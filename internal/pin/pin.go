@@ -24,7 +24,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -79,27 +81,70 @@ func FromResource(r *model.Resource) Definition {
 	}
 }
 
-// Key is the name a definition is pinned under: a tool's name, or for a
-// prompt or a resource its name or URI after "prompt:" or "resource:".
-// Tool names start with their server's name, which can't contain a colon,
-// so the three never collide.
+// Key is the name a definition is pinned under: a tool's name, or a
+// prompt's after "prompt:". Tool and prompt names start with their
+// server's name. A resource's URI says nothing of its server, so its key
+// depends on the server: use KeyFor. Key gives a resource the form used
+// before servers were part of its key, "resource:<uri>".
 func (d Definition) Key() string {
 	switch d.Kind {
 	case KindPrompt:
 		return KindPrompt + ":" + d.Name
 	case KindResource:
-		return KindResource + ":" + d.URI
+		return legacyResourcePrefix + d.URI
 	}
 	return d.Name
 }
 
+// KeyFor is the name the definition server offers is pinned under: Key,
+// except that a resource is pinned under ResourceKey.
+func KeyFor(server string, d Definition) string {
+	if d.Kind == KindResource {
+		return ResourceKey(server, d.URI)
+	}
+	return d.Key()
+}
+
+const (
+	resourcePrefix       = KindResource + "@"
+	legacyResourcePrefix = KindResource + ":"
+)
+
+// ResourceKey is the key of the resource with uri that server offers:
+// "resource@<server>:<uri>". Server names can't contain a colon, so the
+// server ends at the first one. Keys from before servers were part of a
+// resource's, "resource:<uri>", are told apart by their prefix, so a URI
+// scheme can't be mistaken for a server.
+func ResourceKey(server, uri string) string {
+	return resourcePrefix + server + ":" + uri
+}
+
+// SplitResourceKey returns the server and URI of a ResourceKey.
+func SplitResourceKey(key string) (server, uri string, ok bool) {
+	rest, ok := strings.CutPrefix(key, resourcePrefix)
+	if !ok {
+		return "", "", false
+	}
+	return strings.Cut(rest, ":")
+}
+
+// LegacyKey returns the key a resource had before servers were part of
+// it, "resource:<uri>", or "" if key isn't a ResourceKey.
+func LegacyKey(key string) string {
+	if _, uri, ok := SplitResourceKey(key); ok {
+		return legacyResourcePrefix + uri
+	}
+	return ""
+}
+
 // KindOf returns the kind of definition pinned under key: "tool",
-// KindPrompt or KindResource.
+// KindPrompt or KindResource, whichever form a resource's key has.
 func KindOf(key string) string {
-	for _, k := range []string{KindPrompt, KindResource} {
-		if strings.HasPrefix(key, k+":") {
-			return k
-		}
+	switch {
+	case strings.HasPrefix(key, KindPrompt+":"):
+		return KindPrompt
+	case strings.HasPrefix(key, resourcePrefix), strings.HasPrefix(key, legacyResourcePrefix):
+		return KindResource
 	}
 	return "tool"
 }
@@ -176,7 +221,14 @@ type file struct {
 	Tools   map[string]*Entry `json:"tools"`
 }
 
-const fileVersion = 1
+// Pin file versions. Version 2 keys resources by server (ResourceKey).
+// A file is written as version 2 only once it holds such a key, so one
+// with no resources stays readable by versions that read only version 1;
+// once version 2, it stays so.
+const (
+	fileVersion1 = 1
+	fileVersion  = 2
+)
 
 // Store is a pin file. It is safe for concurrent use, and for use by
 // several processes at once: changes are made under a lock on the file and
@@ -257,12 +309,24 @@ func (s *Store) Check(server string, firstRun bool, defs map[string]Definition) 
 			h := def.Hash()
 			e := f.Tools[name]
 			ours := e != nil && e.Server == server && server != ""
-			if e != nil && e.Server == "" && server != "" {
+			if e != nil && e.Server == "" && server != "" && !strings.HasPrefix(name, legacyResourcePrefix) {
+				// A tool's or prompt's name says whose it is.
 				e.Server = server
 				dirty = true
 			}
+			// A resource approved before servers were part of its key was
+			// approved for no server in particular. If this server offers
+			// it as approved, it is new to this server, as the mode says;
+			// if it offers something else, or it was never approved, it is
+			// held whatever the mode.
+			holdLegacy := false
+			if e == nil || e.Hash == "" {
+				if legacy := f.Tools[LegacyKey(name)]; legacy != nil && legacy.Server == "" {
+					holdLegacy = legacy.Hash == "" || legacy.Hash != h
+				}
+			}
 			switch {
-			case e == nil && trust, ours && e.Hash == "" && trustUnapproved:
+			case !holdLegacy && (e == nil && trust || ours && e.Hash == "" && trustUnapproved):
 				f.Tools[name] = &Entry{Server: server, Hash: h, Definition: &def, Approved: now}
 				out[name] = Pinned
 				dirty = true
@@ -387,8 +451,17 @@ func (s *Store) update(fn func(*file) bool) error {
 		return err
 	}
 	s.sum = sha256.Sum256(data)
+	read := f.Version
 	if !fn(&f) {
 		return nil
+	}
+	f.Version = f.outVersion(read)
+	if read == fileVersion1 && f.Version == fileVersion && len(bytes.TrimSpace(data)) > 0 {
+		// Keep the version 1 file, for going back to a portcullis that
+		// reads only that.
+		if _, err := backup(s.path, data); err != nil {
+			return fmt.Errorf("pin: keeping a copy of %s before it becomes version %d: %w", s.path, fileVersion, err)
+		}
 	}
 
 	out, err := json.MarshalIndent(f, "", "  ")
@@ -404,21 +477,106 @@ func (s *Store) update(fn func(*file) bool) error {
 }
 
 // parseFile decodes the pin file at path, whose content is data. An empty
-// file has no entries.
+// file has no entries. A version 1 file is converted, in memory only: a
+// resource entry that records its server moves to its ResourceKey, and
+// one that doesn't stays under its old key, where nothing matches it.
 func parseFile(path string, data []byte) (file, error) {
-	f := file{Version: fileVersion, Tools: map[string]*Entry{}}
+	f := file{Version: fileVersion1, Tools: map[string]*Entry{}}
 	if len(bytes.TrimSpace(data)) > 0 {
 		if err := json.Unmarshal(data, &f); err != nil {
 			return file{}, fmt.Errorf("pin: reading %s: %w", path, err)
 		}
-		if f.Version != fileVersion {
-			return file{}, fmt.Errorf("pin: %s has version %d; this portcullis reads version %d", path, f.Version, fileVersion)
+		if f.Version != fileVersion1 && f.Version != fileVersion {
+			return file{}, fmt.Errorf("pin: %s has version %d; this portcullis reads versions %d and %d", path, f.Version, fileVersion1, fileVersion)
 		}
 		if f.Tools == nil {
 			f.Tools = map[string]*Entry{}
 		}
 	}
+	if f.Version == fileVersion1 {
+		for key, e := range f.Tools {
+			uri, ok := strings.CutPrefix(key, legacyResourcePrefix)
+			if !ok || e == nil || e.Server == "" {
+				continue
+			}
+			if _, taken := f.Tools[ResourceKey(e.Server, uri)]; !taken {
+				f.Tools[ResourceKey(e.Server, uri)] = e
+				delete(f.Tools, key)
+			}
+		}
+	}
 	return f, nil
+}
+
+// outVersion is the version to write f as, read from a file of version
+// read: 2 if it holds a ResourceKey or already was version 2.
+func (f *file) outVersion(read int) int {
+	if read == fileVersion {
+		return fileVersion
+	}
+	for key := range f.Tools {
+		if strings.HasPrefix(key, resourcePrefix) {
+			return fileVersion
+		}
+	}
+	return fileVersion1
+}
+
+// backup writes data, the version 1 content of the pin file at path,
+// beside it as path.v1.bak, or path.v1.bak.2 and so on if that name holds
+// something else, and returns the name. A backup with the same content is
+// reused. The copy gets the file's permissions and is synced to disk,
+// with its directory, before the file is replaced.
+func backup(path string, data []byte) (string, error) {
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	for n := 1; n < 1000; n++ {
+		name := path + ".v1.bak"
+		if n > 1 {
+			name += "." + strconv.Itoa(n)
+		}
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if errors.Is(err, fs.ErrExist) {
+			if old, err := os.ReadFile(name); err == nil && bytes.Equal(old, data) {
+				return name, nil
+			}
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if _, err := f.Write(data); err != nil {
+			_ = f.Close()
+			return "", err
+		}
+		if err := f.Sync(); err != nil {
+			_ = f.Close()
+			return "", err
+		}
+		if err := f.Close(); err != nil {
+			return "", err
+		}
+		return name, syncDir(filepath.Dir(path))
+	}
+	return "", errors.New("too many backups already")
+}
+
+// syncDir syncs a directory, so a file just created in it survives a crash.
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil // directories can't be opened for syncing there
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if err := d.Sync(); err != nil && !errors.Is(err, errors.ErrUnsupported) {
+		return err
+	}
+	return nil
 }
 
 // writeAtomic replaces path with data, so a reader never sees half a file.

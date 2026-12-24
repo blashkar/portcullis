@@ -66,8 +66,8 @@ func syncFeature[T any](ctx context.Context, g *Gateway, u *upstream, f feature[
 	toCheck := make(map[string]core.Offering, len(offered))
 	for name, x := range offered {
 		def := f.def(x)
-		keys[name] = def.Key()
-		toCheck[def.Key()] = core.Offering{Def: def, Scan: func() []scan.Finding { return f.scan(x, others) }}
+		keys[name] = pin.KeyFor(u.name, def)
+		toCheck[keys[name]] = core.Offering{Def: def, Scan: func() []scan.Finding { return f.scan(x, others) }}
 	}
 	checks, err := g.check(ctx, u, toCheck)
 	if err != nil {

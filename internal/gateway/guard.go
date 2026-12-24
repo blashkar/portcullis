@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -131,7 +132,7 @@ func (g *Gateway) forgetReports(u *upstream, kind string, listed map[string]core
 // the SDK's bare "unknown tool".
 func (g *Gateway) guard(next mcp.MethodHandler) mcp.MethodHandler {
 	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-		var key string
+		var key, reason string
 		switch p := req.GetParams().(type) {
 		case *mcp.CallToolParamsRaw:
 			if method == "tools/call" {
@@ -143,7 +144,7 @@ func (g *Gateway) guard(next mcp.MethodHandler) mcp.MethodHandler {
 			}
 		case *mcp.ReadResourceParams:
 			if method == "resources/read" {
-				key = pin.FromResource(&model.Resource{URI: p.URI}).Key()
+				key, reason = g.heldResource(p.URI)
 			}
 		}
 		if key != "" && g.opts.AuditRequired && g.auditDown.Load() {
@@ -153,7 +154,10 @@ func (g *Gateway) guard(next mcp.MethodHandler) mcp.MethodHandler {
 					"(audit.on_failure: block); see portcullis's log",
 			}
 		}
-		if reason := g.heldReason(key); key != "" && reason != "" {
+		if key != "" && reason == "" {
+			reason = g.heldReason(key)
+		}
+		if key != "" && reason != "" {
 			return nil, refuseHeld(ctx, key, reason)
 		}
 		return next(ctx, method, req)
@@ -203,6 +207,25 @@ func (g *Gateway) heldReason(name string) string {
 		}
 	}
 	return ""
+}
+
+// heldResource returns the key of the resource with uri and, if it is
+// held back, why. A server that offers the URI is read from, whatever
+// another holds; if none does, the first server, by name, that holds it
+// says why.
+func (g *Gateway) heldResource(uri string) (key, reason string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if owner, ok := g.resources[uri]; ok {
+		return pin.ResourceKey(owner, uri), ""
+	}
+	for _, name := range slices.Sorted(maps.Keys(g.upstreams)) {
+		k := pin.ResourceKey(name, uri)
+		if r, ok := g.upstreams[name].held[k]; ok {
+			return k, r
+		}
+	}
+	return pin.FromResource(&model.Resource{URI: uri}).Key(), ""
 }
 
 // Held returns the tools, prompts and resources being held back, by pin

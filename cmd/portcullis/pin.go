@@ -35,11 +35,12 @@ it and approve it. These commands do that; a running serve picks up approvals
 within a few seconds.
 
 Tools go by their names. Prompts go by prompt:<name> and resources by
-resource:<uri>.`,
+resource@<server>:<uri>. resource:<uri> also names a resource when only one
+server's is in the pin file.`,
 		Example: `  portcullis pin list
   portcullis pin diff fs__read_file
   portcullis pin approve fs__read_file
-  portcullis pin approve prompt:docs__summarize resource:notes://meeting`,
+  portcullis pin approve prompt:docs__summarize resource@notes:notes://meeting`,
 	}
 	pf := cmd.PersistentFlags()
 	pf.StringVarP(&opts.configPath, "config", "c", "portcullis.yaml", "config file, used to find the pin file")
@@ -109,6 +110,9 @@ func runPinList(out io.Writer, opts pinOptions) error {
 		if !e.Approved.IsZero() {
 			approved = e.Approved.Local().Format(time.DateTime)
 		}
+		if e.Server == "" && pin.KindOf(name) == pin.KindResource {
+			status = "legacy (no server)"
+		}
 		if e.Pending != nil {
 			seen = e.Pending.Seen.Local().Format(time.DateTime)
 			status = "changed: waiting"
@@ -141,6 +145,10 @@ func runPinDiff(out io.Writer, opts pinOptions, names []string) error {
 			return nil
 		}
 	}
+	names, err = resolveKeys(entries, names)
+	if err != nil {
+		return err
+	}
 	var errs []error
 	for i, name := range names {
 		e := entries[name]
@@ -152,10 +160,18 @@ func runPinDiff(out io.Writer, opts pinOptions, names []string) error {
 			fmt.Fprintln(out)
 		}
 		var old []string
-		if e.Definition != nil {
+		legacy := entries[pin.LegacyKey(name)]
+		switch {
+		case e.Definition != nil:
 			old = e.Definition.Lines()
 			fmt.Fprintf(out, "%s: changed (seen %s)\n", clean(name), e.Pending.Seen.Local().Format(time.DateTime))
-		} else {
+		case legacy != nil && legacy.Server == "" && legacy.Definition != nil:
+			// Approved before servers were part of a resource's key: show
+			// what was approved then.
+			old = legacy.Definition.Lines()
+			fmt.Fprintf(out, "%s: new for this server; compared with %s, approved for any server (seen %s)\n",
+				clean(name), clean(pin.LegacyKey(name)), e.Pending.Seen.Local().Format(time.DateTime))
+		default:
 			fmt.Fprintf(out, "%s: new (seen %s)\n", clean(name), e.Pending.Seen.Local().Format(time.DateTime))
 		}
 		for _, line := range pin.Trim(pin.Diff(old, e.Pending.Definition.Lines()), 3) {
@@ -176,6 +192,15 @@ func runPinApprove(out io.Writer, opts pinOptions, names []string) error {
 	if err != nil {
 		return err
 	}
+	if len(names) > 0 {
+		entries, err := store.Entries()
+		if err != nil {
+			return err
+		}
+		if names, err = resolveKeys(entries, names); err != nil {
+			return err
+		}
+	}
 	approved, err := store.Approve(names)
 	if len(approved) > 0 {
 		fmt.Fprintf(out, "approved %s\n", strings.Join(approved, ", "))
@@ -183,4 +208,39 @@ func runPinApprove(out io.Writer, opts pinOptions, names []string) error {
 		fmt.Fprintln(out, "nothing is waiting for approval")
 	}
 	return err
+}
+
+// resolveKeys returns names with each resource:<uri> replaced by the one
+// resource@<server>:<uri> key for that URI, if there is one. If several
+// servers' are there, it refuses and lists them; if none, the name stays.
+func resolveKeys(entries map[string]*pin.Entry, names []string) ([]string, error) {
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		uri, legacy := strings.CutPrefix(name, pin.KindResource+":")
+		if !legacy {
+			out = append(out, name)
+			continue
+		}
+		var keys []string
+		for key := range entries {
+			if _, u, ok := pin.SplitResourceKey(key); ok && u == uri {
+				keys = append(keys, key)
+			}
+		}
+		slices.Sort(keys)
+		// The servers' keys first: an old entry under name itself is
+		// only what was approved before servers were part of the key.
+		switch len(keys) {
+		case 0:
+			out = append(out, name)
+		case 1:
+			out = append(out, keys[0])
+		default:
+			for i := range keys {
+				keys[i] = clean(keys[i])
+			}
+			return nil, fmt.Errorf("%s is offered by more than one server; name one of %s", clean(name), strings.Join(keys, ", "))
+		}
+	}
+	return out, nil
 }

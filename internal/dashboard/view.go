@@ -240,6 +240,11 @@ func (s *Server) heldView() []heldView {
 			if e.Definition != nil {
 				before = e.Definition.Lines()
 				h.Status = "changed"
+			} else if old := entries[pin.LegacyKey(name)]; old != nil && old.Server == "" && old.Definition != nil {
+				// A resource approved before servers were part of its key:
+				// compare with what was approved then.
+				before = old.Definition.Lines()
+				h.Status = "changed"
 			}
 			h.Hash = e.Pending.Hash
 			for _, line := range pin.Trim(pin.Diff(before, e.Pending.Definition.Lines()), 3) {

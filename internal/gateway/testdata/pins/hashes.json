@@ -50,6 +50,6 @@
   "prompt:extra__bare": "sha256:6beeaeb0004d19f59ad3aa9968d5a35b0c6410632879f8ad36a66860b6fe686f",
   "prompt:extra__summarize": "sha256:9304280e6f2a93b5f44322cc7d0dffd9028b0375bc8ab0dd50a83002d3cd3548",
   "prompt:extra__with_meta": "sha256:382b785b875675259c3eda0dc6c23ed0331f5a70e3c9de2ea839982945ef0067",
-  "resource:file:///etc/hosts": "sha256:cd5633cf329e0eef631eb5d5cfcb34846b2e977036345036f05365a497a6626f",
-  "resource:notes://meeting": "sha256:a71522e9390affcccb46fa6d3a20e125ac8ac1b850fe68e5f7582b6ace284b00"
+  "resource@extra:file:///etc/hosts": "sha256:cd5633cf329e0eef631eb5d5cfcb34846b2e977036345036f05365a497a6626f",
+  "resource@extra:notes://meeting": "sha256:a71522e9390affcccb46fa6d3a20e125ac8ac1b850fe68e5f7582b6ace284b00"
 }
