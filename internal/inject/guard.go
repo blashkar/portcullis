@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -54,8 +55,9 @@ const DefaultModel = "gemma3:4b"
 
 const (
 	cacheSize = 1024
-	// backoff is how long the guard is skipped after Ollama fails, so a
-	// dead or overloaded Ollama doesn't add its timeout to every call.
+	// backoff is how long the guard is skipped after Ollama fails (see
+	// ollamaDown), so a dead or overloaded Ollama doesn't add its timeout
+	// to every call.
 	backoff = 30 * time.Second
 )
 
@@ -118,9 +120,9 @@ func (g *Guard) Check(ctx context.Context, text string) (GuardVerdict, error) {
 		r, cached, err := g.checkChunk(ctx, c)
 		if err != nil {
 			// A caller that gave up on its call, or whose own deadline
-			// passed, says nothing about Ollama; the guard's timeout or an
-			// error does.
-			if parent.Err() == nil {
+			// passed, says nothing about Ollama, and neither does a failure
+			// about this text alone.
+			if parent.Err() == nil && ollamaDown(err) {
 				g.mu.Lock()
 				g.downUntil = g.now().Add(backoff)
 				g.mu.Unlock()
@@ -134,6 +136,30 @@ func (g *Guard) Check(ctx context.Context, text string) (GuardVerdict, error) {
 		}
 	}
 	return v, nil
+}
+
+// textError is a failure about one text, such as an answer the guard
+// can't use, rather than about Ollama. A text can provoke one, so it
+// mustn't switch the guard off for the texts after it.
+type textError struct{ err error }
+
+func (e *textError) Error() string { return e.err.Error() }
+func (e *textError) Unwrap() error { return e.err }
+
+// ollamaDown reports whether err means Ollama or the model can't answer
+// now, so the guard should pause: no connection, a server error, a
+// missing model or the guard's own timeout. Ollama refusing one request
+// with another 4xx is about that request.
+func ollamaDown(err error) bool {
+	var te *textError
+	if errors.As(err, &te) {
+		return false
+	}
+	var api *ollama.APIError
+	if errors.As(err, &api) && api.StatusCode >= 400 && api.StatusCode < 500 {
+		return api.StatusCode == http.StatusNotFound
+	}
+	return true
 }
 
 // answer is the guard model's reply.
@@ -178,10 +204,10 @@ func (g *Guard) checkChunk(ctx context.Context, text string) (answer, bool, erro
 	}
 	var a answer
 	if err := json.Unmarshal([]byte(reply.String()), &a); err != nil {
-		return answer{}, false, fmt.Errorf("guard model %s gave an unreadable answer %q: %w", g.model, shorten(reply.String()), err)
+		return answer{}, false, &textError{fmt.Errorf("guard model %s gave an unreadable answer %q: %w", g.model, shorten(reply.String()), err)}
 	}
 	if a.Injection == nil {
-		return answer{}, false, fmt.Errorf("guard model %s gave an answer without a verdict: %q", g.model, shorten(reply.String()))
+		return answer{}, false, &textError{fmt.Errorf("guard model %s gave an answer without a verdict: %q", g.model, shorten(reply.String()))}
 	}
 	a.Reason = shorten(a.Reason)
 	g.store(key, a)

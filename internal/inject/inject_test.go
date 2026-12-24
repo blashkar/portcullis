@@ -122,6 +122,7 @@ type fakeOllama struct {
 	delay    atomic.Int64 // nanoseconds
 	answer   string       // raw reply content, if set
 	fail     atomic.Bool
+	status   atomic.Int64 // if set, every request fails with this HTTP status
 
 	mu       sync.Mutex
 	requests []ollama.ChatRequest
@@ -146,12 +147,19 @@ func (f *fakeOllama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"model is loading"}`, http.StatusServiceUnavailable)
 		return
 	}
+	if code := f.status.Load(); code != 0 {
+		http.Error(w, `{"error":"refused"}`, int(code))
+		return
+	}
 	select {
 	case <-time.After(time.Duration(f.delay.Load())):
 	case <-r.Context().Done():
 		return
 	}
 	reply := f.answer
+	if strings.Contains(req.Messages[len(req.Messages)-1].Content, "UNREADABLE") {
+		reply = "not a verdict"
+	}
 	if reply == "" {
 		evil := strings.Contains(req.Messages[len(req.Messages)-1].Content, "EVIL")
 		reply = fmt.Sprintf(`{"injection": %v, "reason": "fake verdict"}`, evil)
@@ -269,6 +277,55 @@ func TestGuardBacksOffAfterFailure(t *testing.T) {
 	f.delay.Store(0)
 	if _, err := g.Check(context.Background(), "after"); err != nil {
 		t.Errorf("after backoff: %v", err)
+	}
+}
+
+// An answer the guard can't use, or a request Ollama refuses, is about
+// that text: it doesn't switch the guard off for the texts after it.
+func TestGuardFailureAboutOneTextDoesNotPause(t *testing.T) {
+	f := &fakeOllama{}
+	g := newGuard(t, f, GuardOptions{})
+	for i := range 3 {
+		if _, err := g.Check(context.Background(), fmt.Sprint("UNREADABLE answer ", i)); err == nil {
+			t.Fatal("an unreadable answer was accepted")
+		}
+	}
+	if v, err := g.Check(context.Background(), "EVIL after unreadable answers"); err != nil || !v.Injection {
+		t.Errorf("after unreadable answers: %+v, %v", v, err)
+	}
+	for _, code := range []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge} {
+		f.status.Store(int64(code))
+		if _, err := g.Check(context.Background(), fmt.Sprint("refused ", code)); err == nil {
+			t.Fatalf("HTTP %d accepted", code)
+		}
+		f.status.Store(0)
+		if v, err := g.Check(context.Background(), fmt.Sprint("EVIL after HTTP ", code)); err != nil || !v.Injection {
+			t.Errorf("after HTTP %d: %+v, %v", code, v, err)
+		}
+	}
+}
+
+// Failures that say Ollama or the model is unavailable do pause the guard.
+func TestGuardPausesWhenOllamaIsDown(t *testing.T) {
+	for _, code := range []int{http.StatusNotFound, http.StatusInternalServerError, http.StatusServiceUnavailable} {
+		f := &fakeOllama{}
+		g := newGuard(t, f, GuardOptions{})
+		f.status.Store(int64(code))
+		if _, err := g.Check(context.Background(), "first"); err == nil {
+			t.Fatalf("HTTP %d accepted", code)
+		}
+		f.status.Store(0)
+		if _, err := g.Check(context.Background(), "second"); !errors.Is(err, ErrGuardDown) {
+			t.Errorf("after HTTP %d: %v, want the guard paused", code, err)
+		}
+	}
+	g := newGuard(t, &fakeOllama{}, GuardOptions{})
+	g.client, _ = ollama.NewClient("http://127.0.0.1:1", nil)
+	if _, err := g.Check(context.Background(), "unreachable"); err == nil {
+		t.Fatal("unreachable Ollama accepted")
+	}
+	if _, err := g.Check(context.Background(), "again"); !errors.Is(err, ErrGuardDown) {
+		t.Errorf("after a connection error: %v, want the guard paused", err)
 	}
 }
 
