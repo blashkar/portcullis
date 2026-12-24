@@ -393,6 +393,64 @@ func TestGuardTwoSlowTextsAtOnce(t *testing.T) {
 	}
 }
 
+// A probe loads the model as the guard's own requests do, so it doesn't
+// make Ollama reload it.
+func TestGuardProbeUsesTheGuardsModelOptions(t *testing.T) {
+	f := &fakeOllama{}
+	g := newGuard(t, f, GuardOptions{Timeout: 200 * time.Millisecond})
+	if _, err := g.Check(context.Background(), "FAIL500 text"); err == nil {
+		t.Fatal("accepted")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.requests) != 2 {
+		t.Fatalf("%d requests, want the text and a probe", len(f.requests))
+	}
+	check, probe := f.requests[0], f.requests[1]
+	for k, v := range check.Options {
+		if k != "num_predict" && probe.Options[k] != v {
+			t.Errorf("option %s: probe %v, guard %v", k, probe.Options[k], v)
+		}
+	}
+	if len(probe.Options) != len(check.Options) || probe.Model != check.Model || probe.KeepAlive != check.KeepAlive {
+		t.Errorf("probe %+v, guard %+v", probe, check)
+	}
+}
+
+// A request of ours that starts while a probe runs may be ahead of it in
+// Ollama's queue, as with one slot, so the probe failing then proves
+// nothing: otherwise two slow texts in a row would pause the guard.
+func TestGuardProbeFailingWhileARequestStartedIsInconclusive(t *testing.T) {
+	f := &fakeOllama{}
+	f.delay.Store(int64(time.Second)) // the probe times out
+	g := newGuard(t, f, GuardOptions{Timeout: 100 * time.Millisecond})
+	g.beforeProbe = func() {
+		// What checkChunk does when a request takes a slot.
+		g.mu.Lock()
+		g.started++
+		g.mu.Unlock()
+	}
+	if _, err := g.Check(context.Background(), "first text"); err == nil {
+		t.Fatal("a slow text was judged")
+	}
+	if f.probes() != 1 {
+		t.Fatalf("%d probes, want 1", f.probes())
+	}
+	f.delay.Store(0)
+	if v, err := g.Check(context.Background(), "EVIL text after the probe"); err != nil || !v.Injection {
+		t.Errorf("a probe overtaken by another request paused the guard: %+v, %v", v, err)
+	}
+	// With no other request, the same failure pauses it.
+	g.beforeProbe = nil
+	f.delay.Store(int64(time.Second))
+	if _, err := g.Check(context.Background(), "another text"); err == nil {
+		t.Fatal("a slow text was judged")
+	}
+	if _, err := g.Check(context.Background(), "next"); !errors.Is(err, ErrGuardDown) {
+		t.Errorf("a quiet failed probe: %v, want the guard paused", err)
+	}
+}
+
 // A hung Ollama under overlapping calls still pauses the guard, once the
 // last request in flight has timed out.
 func TestGuardHungOllamaPausesAfterOverlappingCalls(t *testing.T) {

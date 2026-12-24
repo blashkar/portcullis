@@ -33,8 +33,11 @@ type Guard struct {
 	order     *list.List // least recently used at the back
 	downUntil time.Time  // after a failure, skip the guard until then
 	inFlight  int        // requests of ours that hold a slot
+	started   int        // requests of ours that took a slot, ever
 	probing   bool       // a probe is running
 	now       func() time.Time
+
+	beforeProbe func() // for tests
 }
 
 // GuardOptions configure a Guard. Zero values get defaults.
@@ -147,9 +150,12 @@ func (g *Guard) Check(ctx context.Context, text string) (GuardVerdict, error) {
 //
 // The probe runs only when no other request of ours is in flight: Ollama
 // would queue it behind them, and a busy Ollama would look like a hung
-// one. If Ollama hangs under constant overlapping calls, the pause starts
-// once the last of them times out, and until then each waits out the
-// guard's timeout. That costs time, not coverage.
+// one, and a probe that fails while another request of ours started is
+// inconclusive. If Ollama hangs under constant traffic, the pause starts
+// at the first quiet probe, and until then each call waits out the
+// guard's timeout. That costs time, not coverage. Load on the same Ollama
+// from outside this guard, such as other processes or engines, can still
+// delay a probe past its deadline and pause the guard; that is accepted.
 func (g *Guard) failed(ctx context.Context, err error) {
 	switch {
 	case !ollamaDown(err):
@@ -164,13 +170,21 @@ func (g *Guard) failed(ctx context.Context, err error) {
 		return
 	}
 	g.probing = true
+	started := g.started
 	g.mu.Unlock()
+	if g.beforeProbe != nil {
+		g.beforeProbe()
+	}
 	ok := g.probe(ctx)
 	g.mu.Lock()
 	g.probing = false
+	// A request of ours that started during the probe may have been
+	// ahead of it in Ollama's queue, so the probe failing proves nothing:
+	// otherwise two slow texts in a row would pause the guard.
+	busy := g.started != started
 	g.mu.Unlock()
-	// A caller that gave up during the probe leaves it inconclusive.
-	if !ok && ctx.Err() == nil {
+	// A caller that gave up during the probe leaves it inconclusive too.
+	if !ok && !busy && ctx.Err() == nil {
 		g.pause()
 	}
 }
@@ -190,10 +204,21 @@ func (g *Guard) probe(ctx context.Context) bool {
 	err := g.client.Chat(ctx, ollama.ChatRequest{
 		Model:     g.model,
 		Messages:  []ollama.Message{{Role: "user", Content: "ok"}},
-		Options:   map[string]any{"temperature": 0, "num_predict": 1},
-		KeepAlive: "10m",
+		Options:   requestOptions(1),
+		KeepAlive: keepAlive,
 	}, func(ollama.ChatResponse) error { return nil })
 	return err == nil
+}
+
+// keepAlive is how long Ollama keeps the guard model loaded after a request.
+const keepAlive = "10m"
+
+// requestOptions are the model options for the guard's requests and its
+// probes. They must agree on everything that decides how the model is
+// loaded, such as num_ctx: a probe with another would make Ollama reload
+// the model, twice, and could time out on a healthy one.
+func requestOptions(numPredict int) map[string]any {
+	return map[string]any{"temperature": 0, "num_ctx": 8192, "num_predict": numPredict}
 }
 
 // downNow reports whether err means Ollama can't be reached or lacks the
@@ -248,6 +273,7 @@ func (g *Guard) checkChunk(ctx context.Context, text string) (answer, bool, erro
 	}
 	g.mu.Lock()
 	g.inFlight++
+	g.started++
 	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
@@ -269,8 +295,8 @@ func (g *Guard) checkChunk(ctx context.Context, text string) (answer, bool, erro
 		Format: answerSchema,
 		// num_predict caps the reply: a small model can get stuck
 		// generating, and the answer is a few dozen tokens.
-		Options:   map[string]any{"temperature": 0, "num_ctx": 8192, "num_predict": 256},
-		KeepAlive: "10m",
+		Options:   requestOptions(256),
+		KeepAlive: keepAlive,
 	}, func(r ollama.ChatResponse) error {
 		reply.WriteString(r.Message.Content)
 		return nil
