@@ -21,6 +21,9 @@ type Note struct {
 	// GuardSkipped is set when the guard model was to be asked but
 	// couldn't answer, so the patterns alone judged the text.
 	GuardSkipped bool
+	// GuardPartial is set when the guard model judged only part of a text
+	// too long to check whole.
+	GuardPartial bool
 	Withheld     bool // the result was withheld as an injection
 	// InputRequests is set when a tool result asking for more input was
 	// withheld; nothing checks such requests. WithheldText then holds
@@ -45,4 +48,23 @@ func WithNote(ctx context.Context, n *Note) context.Context {
 func NoteFrom(ctx context.Context) *Note {
 	n, _ := ctx.Value(noteKey{}).(*Note)
 	return n
+}
+
+// The findings that say the guard model didn't judge all of a text. They
+// mark a gap in coverage, not something found in the text.
+const (
+	FindingGuardSkipped = "guard: skipped (unavailable)"
+	FindingGuardPartial = "guard: partial (checked only part of the text)"
+)
+
+// GuardFindings returns the findings for gaps in the guard's coverage.
+func GuardFindings(n *Note) []string {
+	var out []string
+	if n.GuardSkipped {
+		out = append(out, FindingGuardSkipped)
+	}
+	if n.GuardPartial {
+		out = append(out, FindingGuardPartial)
+	}
+	return out
 }

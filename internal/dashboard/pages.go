@@ -12,6 +12,7 @@ import (
 
 	"github.com/blashkar/portcullis/internal/audit"
 	"github.com/blashkar/portcullis/internal/config"
+	"github.com/blashkar/portcullis/internal/core"
 	"github.com/blashkar/portcullis/internal/gateway"
 	"github.com/blashkar/portcullis/internal/policy"
 )
@@ -302,6 +303,8 @@ func detailsFromAudit(e audit.Event) gateway.Details {
 			}
 		case strings.HasPrefix(f, "prompt injection ("):
 			d.Injection = true
+		case f == core.FindingGuardSkipped || f == core.FindingGuardPartial:
+			// a gap in the guard's coverage, not something found
 		case f != "" && (e.Method == "tools/call" || e.Method == "resources/read" || e.Method == "prompts/get"):
 			d.Suspicious = true
 		}

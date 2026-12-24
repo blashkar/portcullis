@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/blashkar/portcullis/internal/audit"
+	"github.com/blashkar/portcullis/internal/core"
 	"github.com/blashkar/portcullis/internal/inject"
 	"github.com/blashkar/portcullis/internal/ollama"
 	"github.com/blashkar/portcullis/internal/redact"
@@ -334,5 +335,25 @@ func TestTextBlobsAreChecked(t *testing.T) {
 	}
 	if n := h.rec.count(func(e audit.Event) bool { return strings.Contains(e.Result, token) }); n != 0 {
 		t.Errorf("%d audit events hold the token", n)
+	}
+}
+
+// The audit log shows when the guard couldn't judge a result, even a
+// clean one, so a gap in its coverage doesn't look like a clean check.
+func TestInjectionGuardSkippedIsAudited(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":"model not found"}`, http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	c, err := ollama.NewClient(srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := startInject(t, InjectWarn, inject.NewGuard(c, inject.GuardOptions{}))
+	if _, err := h.call("web__fetch_clean", nil); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := h.rec.find(func(e audit.Event) bool { return e.Tool == "web__fetch_clean" }); e.Findings != core.FindingGuardSkipped {
+		t.Errorf("audit event = %+v", e)
 	}
 }

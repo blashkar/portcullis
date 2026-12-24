@@ -414,6 +414,11 @@ func (k *Core) noteInjection(ctx context.Context, what string, v inject.Verdict)
 			n.GuardSkipped = true
 		}
 	}
+	if v.Guard != nil && v.Guard.Partial {
+		if n := NoteFrom(ctx); n != nil {
+			n.GuardPartial = true
+		}
+	}
 	summary := v.Summary()
 	if summary == "" {
 		return

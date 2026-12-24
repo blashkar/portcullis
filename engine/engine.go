@@ -146,7 +146,12 @@ type Options struct {
 // pause after an earlier failure), so the patterns alone judged it. If
 // they found nothing, Taints stays false: a host that wants to fail
 // closed can treat a result with this finding as tainted.
-const FindingGuardSkipped = "guard: skipped (unavailable)"
+const FindingGuardSkipped = core.FindingGuardSkipped
+
+// FindingGuardPartial is in Decision.Findings when the guard model judged
+// only part of a result's text, which was too long to check whole. Like
+// FindingGuardSkipped it doesn't taint the result by itself.
+const FindingGuardPartial = core.FindingGuardPartial
 
 // DefaultPinPoll is how often the pin file is checked for changes.
 const DefaultPinPoll = 2 * time.Second
