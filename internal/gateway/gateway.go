@@ -574,6 +574,9 @@ func (g *Gateway) observe(dir string) mcp.Middleware {
 				findings = append(findings, note.Injection)
 			}
 			findings = append(findings, core.GuardFindings(&note)...)
+			if f := core.UnredactedFinding(&note); f != "" {
+				findings = append(findings, f)
+			}
 			if note.InputRequests {
 				findings = append(findings, "withheld: input requests")
 			}

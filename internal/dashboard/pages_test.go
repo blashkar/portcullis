@@ -226,6 +226,7 @@ func TestDetailsFromAudit(t *testing.T) {
 		// Gaps in the guard's coverage are recorded, but aren't suspicious.
 		{audit.Event{Method: "tools/call", Findings: "guard: skipped (unavailable)"}, gateway.Details{}},
 		{audit.Event{Method: "tools/call", Findings: "guard: partial (checked only part of the text)"}, gateway.Details{}},
+		{audit.Event{Method: "resources/read", Findings: "secret in binary data, not redacted: github_token"}, gateway.Details{}},
 		{audit.Event{Method: "definition/flagged", Findings: `medium secrets in description: "env"`}, gateway.Details{}},
 	} {
 		got := detailsFromAudit(c.e)

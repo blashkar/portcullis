@@ -325,47 +325,6 @@ func resourceText(r *model.ResourceContents) string {
 	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), "\n")
 }
 
-// blobText returns a blob as a string if it is text. Images, audio and
-// other binary data almost never are. Text with a few bytes that aren't
-// UTF-8 is still text, with those replaced by U+FFFD: otherwise one such
-// byte would keep a whole text from the checks.
-func blobText(b []byte) (string, bool) {
-	if len(b) == 0 {
-		return "", false
-	}
-	if utf8.Valid(b) {
-		return string(b), true
-	}
-	if !mostlyText(b) {
-		return "", false
-	}
-	return strings.ToValidUTF8(string(b), "\uFFFD"), true
-}
-
-// mostlyText reports whether b, which isn't valid UTF-8, reads as text
-// all the same: no NUL bytes, and few invalid bytes and control
-// characters, at most one in a hundred (one for a short text).
-func mostlyText(b []byte) bool {
-	limit := max(1, len(b)/100)
-	invalid, controls := 0, 0
-	for i := 0; i < len(b); {
-		r, n := utf8.DecodeRune(b[i:])
-		switch {
-		case r == 0:
-			return false
-		case r == utf8.RuneError && n == 1:
-			invalid++
-		case r < 0x20 && r != '\t' && r != '\n' && r != '\r', r == 0x7f:
-			controls++
-		}
-		if invalid > limit || controls > limit {
-			return false
-		}
-		i += n
-	}
-	return true
-}
-
 // ResultText is the text of a tool result the model will read.
 func ResultText(res *model.CallToolResult) string {
 	var parts []string
@@ -558,10 +517,14 @@ func (k *Core) redactResourceContents(r *model.ResourceContents, counts redact.C
 	r.MIMEType = k.redactString(r.MIMEType, counts)
 	r.Text = k.redactString(r.Text, counts)
 	r.Meta = k.redactMeta(r.Meta, counts)
-	if b, ok := blobText(r.Blob); ok {
-		if out := k.redactString(b, counts); out != b {
-			r.Blob = []byte(out)
-		}
+	left := redact.Counts{}
+	if out := redactBlob(k.opts.Redactor, r.Blob, counts, left); out != nil {
+		r.Blob = out
+	}
+	// Secrets left in binary data travel with the counts, apart from the
+	// redacted ones, until noteRedactions records them.
+	for kind, set := range left {
+		counts.Add(redact.Counts{unredactedKind + kind: set})
 	}
 }
 
@@ -615,14 +578,32 @@ func (k *Core) RedactPrompt(ctx context.Context, res *model.GetPromptResult) {
 	k.noteRedactions(ctx, counts)
 }
 
+// unredactedKind marks, in redaction counts, a secret found in binary data
+// and left there.
+const unredactedKind = "\x00unredacted:"
+
 func (k *Core) noteRedactions(ctx context.Context, counts redact.Counts) {
-	if len(counts) == 0 {
-		return
+	redacted, left := redact.Counts{}, redact.Counts{}
+	for kind, set := range counts {
+		if name, ok := strings.CutPrefix(kind, unredactedKind); ok {
+			left[name] = set
+		} else {
+			redacted[kind] = set
+		}
 	}
-	if n := NoteFrom(ctx); n != nil {
-		n.Redacted = counts
+	n := NoteFrom(ctx)
+	if len(redacted) > 0 {
+		if n != nil {
+			n.Redacted = redacted
+		}
+		k.log.Warn("redacted secrets", "redacted", redacted.String())
 	}
-	k.log.Warn("redacted secrets", "redacted", counts.String())
+	if len(left) > 0 {
+		if n != nil {
+			n.Unredacted = left
+		}
+		k.log.Warn("secrets in binary data, not redacted", "kinds", left.String())
+	}
 }
 
 // marshal encodes v as JSON, or returns "" if it can't.

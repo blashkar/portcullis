@@ -14,6 +14,9 @@ type Note struct {
 	Decision *policy.Decision
 	Held     string // why the tool is held, if it is
 	Redacted redact.Counts
+	// Unredacted counts secrets found in the readable stretches of binary
+	// data too unreadable to rewrite, and left there.
+	Unredacted redact.Counts
 	// Injection summarizes what the injection checks found, if anything,
 	// and Injected is whether they judged it an injection.
 	Injection string
@@ -56,6 +59,19 @@ const (
 	FindingGuardSkipped = "guard: skipped (unavailable)"
 	FindingGuardPartial = "guard: partial (checked only part of the text)"
 )
+
+// FindingUnredacted starts the finding for secrets left in binary data,
+// followed by their kinds, never the secrets.
+const FindingUnredacted = "secret in binary data, not redacted: "
+
+// UnredactedFinding returns the finding for secrets left in binary data,
+// or "" if there were none.
+func UnredactedFinding(n *Note) string {
+	if len(n.Unredacted) == 0 {
+		return ""
+	}
+	return FindingUnredacted + n.Unredacted.String()
+}
 
 // GuardFindings returns the findings for gaps in the guard's coverage.
 func GuardFindings(n *Note) []string {
