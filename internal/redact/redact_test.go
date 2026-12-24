@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -137,6 +138,48 @@ func TestValueRedactsKeys(t *testing.T) {
 	}
 }
 
+// A string under a key is redacted as the same pair would be in text, so
+// {"password": "..."} in structured content agrees with its text copy.
+// Custom rules that need the key count too.
+func TestValueUsesTheKeyAsContext(t *testing.T) {
+	r := New(Rule{Name: "deploy_token", Pattern: regexp.MustCompile(`(?i)deploy_token["']?\s*[:=]\s*["']?(?P<secret>[a-z0-9]{6,})`)})
+	cases := []struct {
+		key, value string
+		redacted   bool
+	}{
+		{"password", "hunter2hunter2", true},
+		{"db.password", "hunter2hunter2", true},
+		{"client_secret", "c0ffeec0ffee", true},
+		{"aws_secret_access_key", awsSecret, true},
+		{"deploy_token", "abc123", true},
+		{"password", "short", false},                   // under 8 characters
+		{"password", "is required here", false},        // prose
+		{"passwords", "hunter2hunter2", false},         // not the key the text rule names
+		{"note", "hunter2hunter2", false},              // no secret key
+		{"password", "[REDACTED:github_token]", false}, // already redacted
+	}
+	for _, c := range cases {
+		m := map[string]any{c.key: c.value}
+		b, _ := json.Marshal(m)
+		text, _ := r.String(string(b))
+		counts := Counts{}
+		r.Value(m, counts)
+		got := m[c.key].(string)
+		if (got != c.value) != c.redacted || strings.Contains(text, c.value) != !c.redacted {
+			t.Errorf("%s=%q: value %q, text %s", c.key, c.value, got, text)
+		}
+		if c.redacted && len(counts) == 0 {
+			t.Errorf("%s: not counted", c.key)
+		}
+	}
+	// Nested, and in a list of objects.
+	v := map[string]any{"db": map[string]any{"password": "hunter2hunter2"}, "users": []any{map[string]any{"api_key": "k3yk3yk3yk3y"}}}
+	r.Value(v, Counts{})
+	if b, _ := json.Marshal(v); strings.Contains(string(b), "hunter2") || strings.Contains(string(b), "k3yk3y") {
+		t.Errorf("nested: %s", b)
+	}
+}
+
 func TestNilRedactor(t *testing.T) {
 	var r *Redactor
 	if got, c := r.String(ghToken); got != ghToken || c != nil {
@@ -156,4 +199,13 @@ func FuzzRedact(f *testing.F) {
 			t.Errorf("%q -> %q -> %q (%v)", s, once, twice, c)
 		}
 	})
+}
+
+// Quotes and escapes in a value don't stop it being redacted.
+func TestValueUnderKeyWithQuotes(t *testing.T) {
+	m := map[string]any{"password": `hunter2\\hunter2`, "api_key": `'k3yk3yk3yk3y'`}
+	New().Value(m, Counts{})
+	if b, _ := json.Marshal(m); strings.Contains(string(b), "hunter2") || strings.Contains(string(b), "k3yk3y") {
+		t.Errorf("value = %s", b)
+	}
 }

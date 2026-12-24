@@ -126,6 +126,20 @@ func (r *Redactor) String(s string) (string, Counts) {
 	return s, counts
 }
 
+// underKey redacts s as the value of key k: rules that need the key, such
+// as secret_assignment, see the pair as they would in text, so a value in
+// structured content is redacted when its text copy is. s has been
+// redacted on its own already.
+func (r *Redactor) underKey(k, s string, counts Counts) string {
+	prefix := k + ": "
+	out, c := r.String(prefix + s)
+	if out == prefix+s || !strings.HasPrefix(out, prefix) {
+		return s // nothing found, or a rule matched across the key
+	}
+	counts.Add(c)
+	return out[len(prefix):]
+}
+
 // Value redacts every string in a decoded JSON value, map keys included,
 // in place where it can, and returns the result.
 func (r *Redactor) Value(v any, counts Counts) any {
@@ -140,6 +154,9 @@ func (r *Redactor) Value(v any, counts Counts) any {
 		renames := map[string]string{}
 		for k, x := range v {
 			v[k] = r.Value(x, counts)
+			if str, ok := v[k].(string); ok {
+				v[k] = r.underKey(k, str, counts)
+			}
 			if out, c := r.String(k); out != k {
 				counts.Add(c)
 				renames[k] = out
