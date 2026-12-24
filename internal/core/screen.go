@@ -136,7 +136,7 @@ func (k *Core) ChecksErrors() bool {
 	return k.opts.Redactor != nil || k.opts.Inject.Detector != nil
 }
 
-// CheckPrompt checks a prompt's messages, with inject.CheckPrompt since
+// CheckPrompt checks a prompt's description and messages, with inject.CheckPrompt since
 // prompts are instructions by design. It returns an error if the prompt
 // must be withheld; with the warn action, the warning goes before the
 // prompt's messages.
@@ -144,12 +144,10 @@ func (k *Core) CheckPrompt(ctx context.Context, name string, res *model.GetPromp
 	if k.opts.Inject.Detector == nil || res == nil {
 		return nil
 	}
-	var texts []string
+	texts := []string{res.Description}
 	for _, m := range res.Messages {
 		if m != nil {
-			if t := contentText(m.Content); t != "" {
-				texts = append(texts, t)
-			}
+			texts = append(texts, m.Role, contentText(m.Content))
 		}
 	}
 	texts = append(texts, StructuredStrings(res.Meta)...)
@@ -569,8 +567,10 @@ func (k *Core) RedactPrompt(ctx context.Context, res *model.GetPromptResult) {
 		return
 	}
 	counts := redact.Counts{}
+	res.Description = k.redactString(res.Description, counts)
 	for _, m := range res.Messages {
 		if m != nil {
+			m.Role = k.redactString(m.Role, counts)
 			k.redactContent([]model.Content{m.Content}, counts)
 		}
 	}
