@@ -147,6 +147,21 @@ func (f *fakeOllama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"model is loading"}`, http.StatusServiceUnavailable)
 		return
 	}
+	last := req.Messages[len(req.Messages)-1].Content
+	switch {
+	case strings.Contains(last, "FAIL500"):
+		http.Error(w, `{"error":"runner failed"}`, http.StatusInternalServerError)
+		return
+	case strings.Contains(last, "MIDSTREAM"):
+		fmt.Fprintln(w, `{"error":"runner stopped"}`)
+		return
+	case strings.Contains(last, "SLOW"):
+		select {
+		case <-time.After(time.Second):
+		case <-r.Context().Done():
+			return
+		}
+	}
 	if code := f.status.Load(); code != 0 {
 		http.Error(w, `{"error":"refused"}`, int(code))
 		return
@@ -167,6 +182,19 @@ func (f *fakeOllama) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	content, _ := json.Marshal(reply)
 	fmt.Fprintf(w, `{"message":{"role":"assistant","content":%s},"done":false}`+"\n", content)
 	fmt.Fprintln(w, `{"message":{"role":"assistant","content":""},"done":true}`)
+}
+
+// probes counts the guard's probes among the requests.
+func (f *fakeOllama) probes() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, r := range f.requests {
+		if r.Options["num_predict"] == 1.0 {
+			n++
+		}
+	}
+	return n
 }
 
 func newGuard(t *testing.T, f *fakeOllama, o GuardOptions) *Guard {
@@ -326,6 +354,135 @@ func TestGuardPausesWhenOllamaIsDown(t *testing.T) {
 	}
 	if _, err := g.Check(context.Background(), "again"); !errors.Is(err, ErrGuardDown) {
 		t.Errorf("after a connection error: %v, want the guard paused", err)
+	}
+}
+
+// A timeout, a server error or a broken stream on one text may be about
+// that text. If Ollama still answers a probe, the guard carries on.
+func TestGuardFailureWithHealthyProbeDoesNotPause(t *testing.T) {
+	for _, text := range []string{"SLOW text", "FAIL500 text", "MIDSTREAM text"} {
+		f := &fakeOllama{}
+		g := newGuard(t, f, GuardOptions{Timeout: 200 * time.Millisecond})
+		if _, err := g.Check(context.Background(), text); err == nil {
+			t.Fatalf("%s: accepted", text)
+		}
+		if f.probes() != 1 {
+			t.Errorf("%s: %d probes, want 1", text, f.probes())
+		}
+		if v, err := g.Check(context.Background(), "EVIL text after a failure"); err != nil || !v.Injection {
+			t.Errorf("%s: next text %+v, %v", text, v, err)
+		}
+	}
+}
+
+// Two slow texts at once: neither probes while the other is in flight,
+// one probe follows, and the guard isn't paused.
+func TestGuardTwoSlowTextsAtOnce(t *testing.T) {
+	f := &fakeOllama{}
+	g := newGuard(t, f, GuardOptions{Timeout: 200 * time.Millisecond})
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Go(func() { _, _ = g.Check(context.Background(), fmt.Sprint("SLOW text ", i)) })
+	}
+	wg.Wait()
+	if n := f.probes(); n > 1 {
+		t.Errorf("%d probes, want at most 1", n)
+	}
+	if v, err := g.Check(context.Background(), "EVIL after two slow texts"); err != nil || !v.Injection {
+		t.Errorf("next text: %+v, %v", v, err)
+	}
+}
+
+// A probe loads the model as the guard's own requests do, so it doesn't
+// make Ollama reload it.
+func TestGuardProbeUsesTheGuardsModelOptions(t *testing.T) {
+	f := &fakeOllama{}
+	g := newGuard(t, f, GuardOptions{Timeout: 200 * time.Millisecond})
+	if _, err := g.Check(context.Background(), "FAIL500 text"); err == nil {
+		t.Fatal("accepted")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.requests) != 2 {
+		t.Fatalf("%d requests, want the text and a probe", len(f.requests))
+	}
+	check, probe := f.requests[0], f.requests[1]
+	for k, v := range check.Options {
+		if k != "num_predict" && probe.Options[k] != v {
+			t.Errorf("option %s: probe %v, guard %v", k, probe.Options[k], v)
+		}
+	}
+	if len(probe.Options) != len(check.Options) || probe.Model != check.Model || probe.KeepAlive != check.KeepAlive {
+		t.Errorf("probe %+v, guard %+v", probe, check)
+	}
+}
+
+// A request of ours that starts while a probe runs may be ahead of it in
+// Ollama's queue, as with one slot, so the probe failing then proves
+// nothing: otherwise two slow texts in a row would pause the guard.
+func TestGuardProbeFailingWhileARequestStartedIsInconclusive(t *testing.T) {
+	f := &fakeOllama{}
+	f.delay.Store(int64(time.Second)) // the probe times out
+	g := newGuard(t, f, GuardOptions{Timeout: 100 * time.Millisecond})
+	g.beforeProbe = func() {
+		// What checkChunk does when a request takes a slot.
+		g.mu.Lock()
+		g.started++
+		g.mu.Unlock()
+	}
+	if _, err := g.Check(context.Background(), "first text"); err == nil {
+		t.Fatal("a slow text was judged")
+	}
+	if f.probes() != 1 {
+		t.Fatalf("%d probes, want 1", f.probes())
+	}
+	f.delay.Store(0)
+	if v, err := g.Check(context.Background(), "EVIL text after the probe"); err != nil || !v.Injection {
+		t.Errorf("a probe overtaken by another request paused the guard: %+v, %v", v, err)
+	}
+	// With no other request, the same failure pauses it.
+	g.beforeProbe = nil
+	f.delay.Store(int64(time.Second))
+	if _, err := g.Check(context.Background(), "another text"); err == nil {
+		t.Fatal("a slow text was judged")
+	}
+	if _, err := g.Check(context.Background(), "next"); !errors.Is(err, ErrGuardDown) {
+		t.Errorf("a quiet failed probe: %v, want the guard paused", err)
+	}
+}
+
+// A hung Ollama under overlapping calls still pauses the guard, once the
+// last request in flight has timed out.
+func TestGuardHungOllamaPausesAfterOverlappingCalls(t *testing.T) {
+	f := &fakeOllama{}
+	f.delay.Store(int64(time.Second))
+	g := newGuard(t, f, GuardOptions{Timeout: 100 * time.Millisecond})
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Go(func() { _, _ = g.Check(context.Background(), fmt.Sprint("text ", i)) })
+	}
+	wg.Wait()
+	if _, err := g.Check(context.Background(), "next"); !errors.Is(err, ErrGuardDown) {
+		t.Errorf("after a hang: %v, want the guard paused", err)
+	}
+}
+
+// A text that times out waiting for one of the guard's own slots never
+// reached Ollama: it neither probes nor pauses.
+func TestGuardSlotWaitTimeoutDoesNotProbe(t *testing.T) {
+	f := &fakeOllama{}
+	g := newGuard(t, f, GuardOptions{Timeout: 300 * time.Millisecond, Concurrency: 1})
+	g.sem <- struct{}{} // every slot taken
+	_, err := g.Check(context.Background(), "waiting text")
+	<-g.sem
+	if !errors.Is(err, errNoSlot) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v", err)
+	}
+	if n := f.probes(); n != 0 {
+		t.Errorf("%d probes, want none", n)
+	}
+	if _, err := g.Check(context.Background(), "next text"); err != nil {
+		t.Errorf("next text: %v", err)
 	}
 }
 
