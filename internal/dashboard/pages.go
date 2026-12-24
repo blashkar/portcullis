@@ -303,8 +303,8 @@ func detailsFromAudit(e audit.Event) gateway.Details {
 			}
 		case strings.HasPrefix(f, "prompt injection ("):
 			d.Injection = true
-		case f == core.FindingGuardSkipped || f == core.FindingGuardPartial:
-			// a gap in the guard's coverage, not something found
+		case f == core.FindingGuardSkipped || f == core.FindingGuardPartial, strings.HasPrefix(f, core.FindingUnredacted):
+			// a gap in coverage, not something found
 		case f != "" && (e.Method == "tools/call" || e.Method == "resources/read" || e.Method == "prompts/get"):
 			d.Suspicious = true
 		}

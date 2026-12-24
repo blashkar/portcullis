@@ -325,15 +325,6 @@ func resourceText(r *model.ResourceContents) string {
 	return strings.Join(slices.DeleteFunc(parts, func(s string) bool { return s == "" }), "\n")
 }
 
-// blobText returns a blob as a string if it is UTF-8 text. Images, audio
-// and other binary data almost never are.
-func blobText(b []byte) (string, bool) {
-	if len(b) == 0 || !utf8.Valid(b) {
-		return "", false
-	}
-	return string(b), true
-}
-
 // ResultText is the text of a tool result the model will read.
 func ResultText(res *model.CallToolResult) string {
 	var parts []string
@@ -526,10 +517,14 @@ func (k *Core) redactResourceContents(r *model.ResourceContents, counts redact.C
 	r.MIMEType = k.redactString(r.MIMEType, counts)
 	r.Text = k.redactString(r.Text, counts)
 	r.Meta = k.redactMeta(r.Meta, counts)
-	if b, ok := blobText(r.Blob); ok {
-		if out := k.redactString(b, counts); out != b {
-			r.Blob = []byte(out)
-		}
+	left := redact.Counts{}
+	if out := redactBlob(k.opts.Redactor, r.Blob, counts, left); out != nil {
+		r.Blob = out
+	}
+	// Secrets left in binary data travel with the counts, apart from the
+	// redacted ones, until noteRedactions records them.
+	for kind, set := range left {
+		counts.Add(redact.Counts{unredactedKind + kind: set})
 	}
 }
 
@@ -583,14 +578,32 @@ func (k *Core) RedactPrompt(ctx context.Context, res *model.GetPromptResult) {
 	k.noteRedactions(ctx, counts)
 }
 
+// unredactedKind marks, in redaction counts, a secret found in binary data
+// and left there.
+const unredactedKind = "\x00unredacted:"
+
 func (k *Core) noteRedactions(ctx context.Context, counts redact.Counts) {
-	if len(counts) == 0 {
-		return
+	redacted, left := redact.Counts{}, redact.Counts{}
+	for kind, set := range counts {
+		if name, ok := strings.CutPrefix(kind, unredactedKind); ok {
+			left[name] = set
+		} else {
+			redacted[kind] = set
+		}
 	}
-	if n := NoteFrom(ctx); n != nil {
-		n.Redacted = counts
+	n := NoteFrom(ctx)
+	if len(redacted) > 0 {
+		if n != nil {
+			n.Redacted = redacted
+		}
+		k.log.Warn("redacted secrets", "redacted", redacted.String())
 	}
-	k.log.Warn("redacted secrets", "redacted", counts.String())
+	if len(left) > 0 {
+		if n != nil {
+			n.Unredacted = left
+		}
+		k.log.Warn("secrets in binary data, not redacted", "kinds", left.String())
+	}
 }
 
 // marshal encodes v as JSON, or returns "" if it can't.

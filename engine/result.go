@@ -104,6 +104,9 @@ func (e *Engine) screenDecision(n core.Note) Decision {
 		d.Findings = append(d.Findings, n.Injection)
 	}
 	d.Findings = append(d.Findings, core.GuardFindings(&n)...)
+	if f := core.UnredactedFinding(&n); f != "" {
+		d.Findings = append(d.Findings, f)
+	}
 	switch {
 	case n.Withheld:
 		d.Code = CodeInjectBlocked
