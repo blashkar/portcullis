@@ -335,6 +335,21 @@ func TestResourceDifferingFromAnotherServers(t *testing.T) {
 	}
 }
 
+// A server's own entry isn't another server's: a resource held in a refresh
+// during the server's first run is pinned by the first-run listing.
+func TestOwnResourceHeldBeforeTheFirstRunListing(t *testing.T) {
+	s := newStore(t, HoldAfterFirst)
+	key := ResourceKey("n", "notes://meeting")
+	for _, c := range []struct {
+		firstRun bool
+		want     Status
+	}{{false, New}, {true, Pinned}} {
+		if st, err := s.Check("n", c.firstRun, map[string]Definition{key: res("a")}); err != nil || st[key] != c.want {
+			t.Errorf("first run %v: %v, %v; want %v", c.firstRun, st[key], err, c.want)
+		}
+	}
+}
+
 // A changed old resource held in a refresh isn't pinned by a first-run
 // listing after it.
 func TestLegacyResourceHeldBeforeAFirstRun(t *testing.T) {
