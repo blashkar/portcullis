@@ -278,6 +278,63 @@ func TestResourceApprovalIsPerServer(t *testing.T) {
 	}
 }
 
+// A URI that other servers' entries hold is trusted on sight only with a
+// definition approved for one of them. Any other is held whatever the mode,
+// on a server's first run too, and stays held until it is approved. That is
+// so for a version 1 file, where the URI had one entry for all servers, and
+// for a version 2 file.
+func TestResourceDifferingFromAnotherServers(t *testing.T) {
+	const uri = "notes://meeting"
+	r, other := res("a"), res("b")
+	changed := approved(r, "good")
+	changed.Pending = &Pending{Hash: other.Hash(), Definition: other}
+	never := &Entry{Server: "good", Pending: &Pending{Hash: other.Hash(), Definition: other}}
+	for _, m := range []struct {
+		name string
+		mode NewMode
+	}{{"trust-new", TrustNew}, {"hold-after-first", HoldAfterFirst}, {"hold", HoldNew}} {
+		for _, c := range []struct {
+			name   string
+			theirs *Entry
+			offer  Definition
+			held   bool
+		}{
+			{"approved definition", approved(r, "good"), r, m.mode == HoldNew},
+			{"other definition", approved(r, "good"), other, true},
+			{"definition waiting for approval", changed, other, true},
+			{"never approved", never, other, true},
+		} {
+			for version, key := range map[int]string{1: "resource:" + uri, 2: ResourceKey("good", uri)} {
+				path := filepath.Join(t.TempDir(), "pins.json")
+				b, err := json.Marshal(file{Version: version, Tools: map[string]*Entry{key: c.theirs}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, b, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				s, mine := Open(path, m.mode), ResourceKey("new", uri)
+				// The second listing is as another first run: still held.
+				for range 2 {
+					st, err := s.Check("new", true, map[string]Definition{mine: c.offer})
+					if err != nil || st[mine].Held() != c.held {
+						t.Errorf("version %d, %s, %s: %v, %v; want held %v", version, m.name, c.name, st[mine], err, c.held)
+					}
+				}
+				if !c.held {
+					continue
+				}
+				if ok, err := s.ApproveHash(mine, c.offer.Hash()); !ok || err != nil {
+					t.Fatalf("approving: %v, %v", ok, err)
+				}
+				if st, err := s.Check("new", false, map[string]Definition{mine: c.offer}); err != nil || st[mine] != Approved {
+					t.Errorf("version %d, %s, %s: %v, %v after approval", version, m.name, c.name, st[mine], err)
+				}
+			}
+		}
+	}
+}
+
 // A changed old resource held in a refresh isn't pinned by a first-run
 // listing after it.
 func TestLegacyResourceHeldBeforeAFirstRun(t *testing.T) {
