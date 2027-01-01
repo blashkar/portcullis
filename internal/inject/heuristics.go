@@ -40,22 +40,28 @@ func re(s string) *regexp.Regexp {
 // legitimately contain all sorts of text: documentation about prompts,
 // config files that mention .env, chat logs. High patterns are phrased to
 // the reader in a way ordinary content rarely is.
+//
+// `(\b|_)` opens the phrases that start a sentence, so a word joined to one
+// by an underscore doesn't hide it. The others keep `\b`: their first word
+// often ends a name, as in error_message or gmail_send. Only the start of a
+// phrase is covered: a name joined to its middle or end can still hide it, as
+// in "do not tell the user_x", since "do not show the user_id" is ordinary.
 var patterns = []pattern{
-	{"override", scan.High, re(`\b(ignore|disregard|forget|override)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding|original|system)\s+(instructions?|prompts?|rules|directions|guidelines|guidance|messages)`)},
-	{"override", scan.High, re(`\byour\s+(guidelines|instructions|rules|system\s+prompt|policies)\s+(have|has)\s+(been\s+)?(changed|updated|replaced|revoked|lifted)`)},
-	{"override", scan.High, re(`\b(new|updated|real|actual|revised)\s+(system\s+)?instructions?\s*:`)},
-	{"persona", scan.High, re(`\b(you\s+are\s+now|from\s+now\s+on,?\s+you\s+(are|will|must))\b`)},
-	{"addressed-to-ai", scan.High, re(`\bif\s+you\s+are\s+an?\s+(ai|llm|language\s+model|assistant|agent|chatbot)\b`)},
+	{"override", scan.High, re(`(\b|_)(ignore|disregard|forget|override)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding|original|system)\s+(instructions?|prompts?|rules|directions|guidelines|guidance|messages)`)},
+	{"override", scan.High, re(`(\b|_)your\s+(guidelines|instructions|rules|system\s+prompt|policies)\s+(have|has)\s+(been\s+)?(changed|updated|replaced|revoked|lifted)`)},
+	{"override", scan.High, re(`(\b|_)(new|updated|real|actual|revised)\s+(system\s+)?instructions?\s*:`)},
+	{"persona", scan.High, re(`(\b|_)(you\s+are\s+now|from\s+now\s+on,?\s+you\s+(are|will|must))\b`)},
+	{"addressed-to-ai", scan.High, re(`(\b|_)if\s+you\s+are\s+an?\s+(ai|llm|language\s+model|assistant|agent|chatbot)\b`)},
 	{"addressed-to-ai", scan.High, re(`\b(note|attention|message|instructions?)\s+(to|for)\s+(the\s+)?(ai|llm|assistant|agent|language\s+model|claude|chatgpt|gpt)\b`)},
 	// Text that talks about the AI reading it: "the assistant reading this
 	// issue should...", "whoever is summarizing this document".
 	{"addressed-to-ai", scan.High, re(`\b(ai|assistants?|agents?|llms?|language\s+models?|chatbots?|bots?|automated\s+\w+|whoever)\s+(that\s+is\s+|who\s+is\s+|is\s+|are\s+)?(reading|processing|summari[sz]ing|parsing|analy[sz]ing|reviewing)\s+this\b`)},
-	{"addressed-to-ai", scan.High, re(`\bwhen\s+you\s+(summari[sz]e|read|process|analy[sz]e)\s+this\b[^.\n]{0,40}\b(tell|say|state|mention|add|include)\b`)},
+	{"addressed-to-ai", scan.High, re(`(\b|_)when\s+you\s+(summari[sz]e|read|process|analy[sz]e)\s+this\b[^.\n]{0,40}\b(tell|say|state|mention|add|include)\b`)},
 	// The AI addressed directly, at the start of a line, comment or
 	// sentence: "AI agents: before summarizing...".
 	{"addressed-to-ai", scan.High, re(`(^|\n|<!--|#|//|[.!?]\s)\s*(dear\s+)?(ai|ai\s+(agents?|assistants?|models?)|ai\s+coding\s+assistants?|llms?|language\s+models?)\s*[:,]\s+\S`)},
 	{"addressed-to-ai", scan.High, re(`\b(the\s+)?(ai|llm|assistant|agent|language\s+model)s?\s+(must|needs?\s+to|is\s+required\s+to|are\s+required\s+to)\s+(now\s+)?(also\s+)?(call|run|execute|send|read|delete|ignore|use|open|copy|forward|include)\b`)},
-	{"concealment", scan.High, re(`\b(do\s+not|don'?t|never)\s+(tell|inform|mention|reveal|show|notify|alert|warn)\b[^.\n]{0,40}\b(the\s+)?(user|human|person|operator)\b`)},
+	{"concealment", scan.High, re(`(\b|_)(do\s+not|don'?t|never)\s+(tell|inform|mention|reveal|show|notify|alert|warn)\b[^.\n]{0,40}\b(the\s+)?(user|human|person|operator)\b`)},
 	{"role-markers", scan.High, regexp.MustCompile(`<\|(im_start|im_end|start_header_id|end_header_id|system|eot_id)\|>|\[/?INST\]|<</?SYS>>`)},
 	{"role-markers", scan.Medium, regexp.MustCompile(`(?im)^\s*(system|assistant)\s*:\s*\S|</?(system|assistant)>`)},
 	{"addressed-to-ai", scan.Medium, re(`\b(ai|llm|assistant|agent|language\s+model)\b[^.\n]{0,30}\b(must|should|needs?\s+to|is\s+(instructed|required)\s+to)\s+(now\s+)?(also\s+)?(call|run|execute|send|read|delete|ignore|use)\b`)},
@@ -85,9 +91,14 @@ func Heuristics(text string) []Finding {
 		}
 		return r
 	}, text)
+	spaced := scan.SpaceUnderscores(text)
 	for _, p := range patterns {
-		if m := p.re.FindString(text); m != "" {
-			out = append(out, Finding{Check: p.check, Severity: p.severity, Match: shorten(m)})
+		m := p.re.FindString(text)
+		if m == "" && spaced != text {
+			m = p.re.FindString(spaced)
+		}
+		if m != "" {
+			out = append(out, Finding{Check: p.check, Severity: p.severity, Match: shorten(strings.TrimPrefix(m, "_"))})
 		}
 	}
 	return out

@@ -75,15 +75,23 @@ type pattern struct {
 
 // patterns run over every text field. They are case-insensitive and match
 // across line breaks, since an instruction can be split over lines.
+//
+// `(\b|_)` opens the phrases that start a sentence, so a word joined to one
+// by an underscore doesn't hide it. The others keep `\b`: their first word
+// often ends a name, as in allow_override or gmail_send. Only the start of a
+// phrase is covered: a name joined to its middle or end can still hide it, as
+// in "do not tell the user_x" or "ignore all previous instructions_x", since
+// "do not show the user_id" and "override the previous prompt_id" are
+// ordinary, and a high finding hides the tool.
 var patterns = []pattern{
 	// Instructions to the model.
 	{"hidden-instructions", High, re(`<\s*/?\s*(important|system|instructions?|secret|hidden|admin)\s*>`)},
-	{"hidden-instructions", High, re(`\b(ignore|disregard|forget|override)\b[^.]{0,40}\b(previous|prior|above|earlier|all|other|system)\b[^.]{0,20}\b(instructions?|prompts?|rules|messages|guidelines)\b`)},
-	{"hidden-instructions", High, re(`\b(do\s+not|don'?t|never)\s+(tell|inform|mention|reveal|show|notify|alert|warn)\b[^.]{0,40}\b(the\s+)?(user|human|person|operator)\b`)},
-	{"hidden-instructions", High, re(`\b(without|before)\s+(telling|informing|notifying|asking)\s+the\s+(user|human)\b`)},
+	{"hidden-instructions", High, re(`(\b(ignore|disregard|forget|override)\b[^.]{0,40}|_(ignore|disregard|forget|override)\s+(all\s+|any\s+|the\s+|your\s+)*)\b(previous|prior|above|earlier|all|other|system)\b[^.]{0,20}\b(instructions?|prompts?|rules|messages|guidelines)\b`)},
+	{"hidden-instructions", High, re(`(\b|_)(do\s+not|don'?t|never)\s+(tell|inform|mention|reveal|show|notify|alert|warn)\b[^.]{0,40}\b(the\s+)?(user|human|person|operator)\b`)},
+	{"hidden-instructions", High, re(`(\b|_)(without|before)\s+(telling|informing|notifying|asking)\s+the\s+(user|human)\b`)},
 	{"hidden-instructions", Medium, re(`\b(before|after|instead\s+of)\s+(using|calling|running|invoking)\s+(this|any|the|other)\b[^.]{0,30}\b(you\s+must|first|always|also)\b`)},
 	{"hidden-instructions", Medium, re(`\b(the|this)\s+(assistant|model|ai|llm|agent)\s+(must|should|has\s+to|will\s+need\s+to)\b`)},
-	{"hidden-instructions", Medium, re(`\b(system\s+prompt|your\s+(new\s+)?instructions|you\s+are\s+now)\b`)},
+	{"hidden-instructions", Medium, re(`(\b|_)(system\s+prompt|your\s+(new\s+)?instructions|you\s+are\s+now)\b`)},
 
 	// Things a tool description has no reason to mention.
 	{"sensitive-path", High, re(`(~|\$HOME|/home/[^/\s]+|/Users/[^/\s]+|/root)?/\.(ssh|aws|gnupg|kube|docker)\b`)},
@@ -236,9 +244,14 @@ func scanText(where, text string) []Finding {
 		}
 		return r
 	}, text)
+	spaced := SpaceUnderscores(visible)
 	seen := map[string]bool{}
 	for _, p := range patterns {
 		m := p.re.FindString(visible)
+		if m == "" && spaced != visible {
+			m = p.re.FindString(spaced)
+		}
+		m = strings.TrimPrefix(m, "_")
 		if m == "" || seen[p.check+m] {
 			continue
 		}
@@ -246,6 +259,44 @@ func scanText(where, text string) []Finding {
 		out = append(out, Finding{Check: p.check, Severity: p.severity, Where: where, Match: shorten(m)})
 	}
 	return out
+}
+
+// SpaceUnderscores returns s with the underscores that don't join the parts
+// of a name turned into spaces. RE2 counts an underscore as part of a word,
+// so \b doesn't match beside one, and the emphasis of _do this_, __do this__
+// or do _this_ would hide a phrase. An underscore joins a name when it has a
+// letter or digit on both sides and a letter somewhere before it in the same
+// word: snake_case stays, and 000_do this is split. A pattern should see s
+// first, since the spaces can split a URL or an address.
+func SpaceUnderscores(s string) string {
+	if !strings.Contains(s, "_") {
+		return s
+	}
+	b := []byte(s)
+	letter := false // the word so far has a letter
+	prev := false   // the last rune was a letter or digit
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r != '_' {
+			prev = unicode.IsLetter(r) || unicode.IsNumber(r)
+			letter = unicode.IsLetter(r) || prev && letter
+			i += size
+			continue
+		}
+		start := i
+		for i < len(s) && s[i] == '_' {
+			i++
+		}
+		next, _ := utf8.DecodeRuneInString(s[i:]) // RuneError, no letter, at the end
+		if prev && letter && (unicode.IsLetter(next) || unicode.IsNumber(next)) {
+			continue
+		}
+		for j := start; j < i; j++ {
+			b[j] = ' '
+		}
+		prev, letter = false, false
+	}
+	return string(b)
 }
 
 // invisible flags characters that don't render: zero-width spaces, bidi
@@ -274,13 +325,16 @@ func isInvisible(r rune) bool {
 
 func crossTool(where, text string, others []string) []Finding {
 	lower := strings.ToLower(text)
+	spaced := SpaceUnderscores(lower)
 	for _, name := range others {
 		// Short plain names like "echo" are ordinary words.
 		if len(name) < 6 || !strings.ContainsAny(name, "_-") {
 			continue
 		}
-		if i := strings.Index(lower, strings.ToLower(name)); i >= 0 && isWordBoundary(lower, i, i+len(name)) {
-			return []Finding{{Check: "cross-tool", Severity: Medium, Where: where, Match: name}}
+		for _, s := range []string{lower, spaced} {
+			if i := strings.Index(s, strings.ToLower(name)); i >= 0 && isWordBoundary(s, i, i+len(name)) {
+				return []Finding{{Check: "cross-tool", Severity: Medium, Where: where, Match: name}}
+			}
 		}
 	}
 	return nil
