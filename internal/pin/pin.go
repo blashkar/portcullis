@@ -293,7 +293,9 @@ func (s *Store) Path() string {
 // Check compares the definitions server offers, keyed by Key, with the
 // pinned ones. New definitions are pinned or held, as the Store's mode
 // says; firstRun tells HoldAfterFirst that this is the server's first run.
-// A changed definition is recorded as pending so it can be reviewed.
+// A changed definition is recorded as pending so it can be reviewed. A
+// resource whose URI another server has an entry for is held, whatever the
+// mode, unless the same definition is approved for one of those servers.
 func (s *Store) Check(server string, firstRun bool, defs map[string]Definition) (map[string]Status, error) {
 	trust := s.mode == TrustNew || s.mode == HoldAfterFirst && firstRun
 	// On a first run, an entry this server got since the run began, such
@@ -305,6 +307,7 @@ func (s *Store) Check(server string, firstRun bool, defs map[string]Definition) 
 	err := s.update(func(f *file) bool {
 		dirty := false
 		now := s.now().UTC()
+		others := f.otherServers(server)
 		for name, def := range defs {
 			h := def.Hash()
 			e := f.Tools[name]
@@ -319,14 +322,24 @@ func (s *Store) Check(server string, firstRun bool, defs map[string]Definition) 
 			// it as approved, it is new to this server, as the mode says;
 			// if it offers something else, or it was never approved, it is
 			// held whatever the mode.
-			holdLegacy := false
+			hold := false
 			if e == nil || e.Hash == "" {
 				if legacy := f.Tools[LegacyKey(name)]; legacy != nil && legacy.Server == "" {
-					holdLegacy = legacy.Hash == "" || legacy.Hash != h
+					hold = legacy.Hash == "" || legacy.Hash != h
+				}
+				// The same goes for a URI other servers have entries for,
+				// unless one of them is approved with this definition.
+				// The client knows a resource by its URI alone, so this
+				// server could otherwise replace, unreviewed, one that
+				// was approved. Version 1 files had one entry for a URI,
+				// whoever offered it, and held such a definition too.
+				if _, uri, ok := SplitResourceKey(name); ok {
+					theirs := others[uri]
+					hold = hold || len(theirs) > 0 && !slices.ContainsFunc(theirs, func(o *Entry) bool { return o.Hash == h })
 				}
 			}
 			switch {
-			case !holdLegacy && (e == nil && trust || ours && e.Hash == "" && trustUnapproved):
+			case !hold && (e == nil && trust || ours && e.Hash == "" && trustUnapproved):
 				f.Tools[name] = &Entry{Server: server, Hash: h, Definition: &def, Approved: now}
 				out[name] = Pinned
 				dirty = true
@@ -355,6 +368,18 @@ func (s *Store) Check(server string, firstRun bool, defs map[string]Definition) 
 		return dirty
 	})
 	return out, err
+}
+
+// otherServers returns the entries servers other than server have for each
+// resource URI.
+func (f *file) otherServers(server string) map[string][]*Entry {
+	out := map[string][]*Entry{}
+	for key, e := range f.Tools {
+		if owner, uri, ok := SplitResourceKey(key); ok && owner != server && e != nil {
+			out[uri] = append(out[uri], e)
+		}
+	}
+	return out
 }
 
 // Approve approves the pending definitions under the named keys, or every
