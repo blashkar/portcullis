@@ -78,7 +78,11 @@ type pattern struct {
 //
 // `(\b|_)` opens the phrases that start a sentence, so a word joined to one
 // by an underscore doesn't hide it. The others keep `\b`: their first word
-// often ends a name, as in allow_override or gmail_send.
+// often ends a name, as in allow_override or gmail_send. Only the start of a
+// phrase is covered: a name joined to its middle or end can still hide it, as
+// in "do not tell the user_x" or "ignore all previous instructions_x", since
+// "do not show the user_id" and "override the previous prompt_id" are
+// ordinary, and a high finding hides the tool.
 var patterns = []pattern{
 	// Instructions to the model.
 	{"hidden-instructions", High, re(`<\s*/?\s*(important|system|instructions?|secret|hidden|admin)\s*>`)},

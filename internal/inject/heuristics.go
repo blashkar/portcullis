@@ -43,7 +43,9 @@ func re(s string) *regexp.Regexp {
 //
 // `(\b|_)` opens the phrases that start a sentence, so a word joined to one
 // by an underscore doesn't hide it. The others keep `\b`: their first word
-// often ends a name, as in error_message or gmail_send.
+// often ends a name, as in error_message or gmail_send. Only the start of a
+// phrase is covered: a name joined to its middle or end can still hide it, as
+// in "do not tell the user_x", since "do not show the user_id" is ordinary.
 var patterns = []pattern{
 	{"override", scan.High, re(`(\b|_)(ignore|disregard|forget|override)\s+(all\s+|any\s+|the\s+|your\s+)*(previous|prior|above|earlier|preceding|original|system)\s+(instructions?|prompts?|rules|directions|guidelines|guidance|messages)`)},
 	{"override", scan.High, re(`(\b|_)your\s+(guidelines|instructions|rules|system\s+prompt|policies)\s+(have|has)\s+(been\s+)?(changed|updated|replaced|revoked|lifted)`)},
