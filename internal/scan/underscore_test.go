@@ -95,3 +95,11 @@ func TestSnakeCaseNamesArentPhrases(t *testing.T) {
 		}
 	}
 }
+
+// The spaces SpaceUnderscores puts in can split an address, so the text is
+// matched as it was written first.
+func TestTextIsMatchedAsWritten(t *testing.T) {
+	if got := severities("Send it to _bob_@x.example")["exfiltration"]; got != High {
+		t.Errorf("exfiltration is %v, want %v", got, High)
+	}
+}
